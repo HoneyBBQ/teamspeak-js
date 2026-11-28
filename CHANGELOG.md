@@ -4,6 +4,18 @@ Until 1.0.0-beta.4 this package was published as `@honeybbq/teamspeak-core`, and
 `@honeybbq/teamspeak-client` was a second package. The sections below, down to
 the last version heading, are the core's history; the client's is at the bottom.
 
+## 1.0.0-beta.32
+
+### Major Changes
+
+- [#220](https://github.com/HoneyBBQ/teamspeak-js/pull/220) [`eef672a`](https://github.com/HoneyBBQ/teamspeak-js/commit/eef672a5e52902b8af6b7c9073248269d70e26e8) - Settle the 1.0 public contract surface, mark experimental APIs, and fix pre-release bugs:
+
+  - **Avatars and icons**: Move `removeAvatar` from `@honeybbq/teamspeak/client` to `@honeybbq/teamspeak` so both `Client` and `QueryClient` can call it alongside `removeIcon`. `AvatarTransferOptions` now extends `CommandOptions` and `Pick<FileTransferOptions, "idleTimeoutMs" | "trace">` with `maxSize` (defaulting to 256 MiB on `downloadAvatar` and `downloadIcon`), forwards command options to every underlying step, and streams `uploadAvatar` and `uploadIcon` payloads in 64 KiB chunks for incremental `trace.progress` reporting.
+  - **S3 file transfer (`@experimental`)**: Mark all `*S3*` exports in `@honeybbq/teamspeak/client` as `@experimental`, rename `deleteS3Icon` to `removeS3Icon`, return `S3UploadResult` (`{ etag }`) from `uploadS3FileData`, and accept `CompleteS3UploadOptions` (`{ etag }`) in `completeS3FileUpload`.
+  - **Streams (`@experimental`)**: Mark `@honeybbq/teamspeak/stream` as `@experimental`. Replace positional optional arguments on `JoinRequest.accept(offer, options?)`, `JoinRequest.deny(options?)` and `PublishedStream.stop(options?)` with `JoinAcceptOptions`, `JoinDenyOptions` and `StreamStopOptions`, accept trailing `CommandOptions` on `Peer`, `ViewerPeer` and `StreamView` signalling and close/leave methods, and make `StreamsClient.view` optional.
+  - **Voice, capabilities, reconnect and tracing**: Remove `"voiceData"` from `ServerEventName` so `eventMiddleware` no longer intercepts 50 Hz audio packets, accept trailing `VoiceOptions` on `sendWhisper` and `sendGroupWhisper`, widen `ServerCapabilities.hostMessageMode` to `number`, narrow `ReconnectOptions.shouldRetry` and `defaultShouldRetry` to `error: Error`, export `AttemptInfo` from `@honeybbq/teamspeak/client`, and complete `@experimental` TSDoc coverage across `@honeybbq/teamspeak/query`.
+  - **Runtime, packaging and version data**: Emit `DisconnectedEvent` with the `ServerError` cause (`willReconnect: false`) instead of `undefined` when an established voice session receives error `3329` (`ConnectFailedBanned`), freeze `defaultClientVersion` and every `ClientVersion` export in `@honeybbq/teamspeak/versions`, keep `@noble/curves` out of published `.d.ts` files, and exclude `src/query/testing` from the published tarball.
+
 ## 1.0.0-beta.31
 
 ### Minor Changes
