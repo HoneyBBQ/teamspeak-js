@@ -35,3 +35,14 @@ node_modules/
 dist/
 coverage-integration
 coverage-instance
+
+# Documentation site build & synced artifacts
+website/node_modules/
+website/.next/
+website/.source/
+website/.cache/
+website/out/
+website/public/
+website/content/
+website/lib/version.generated.ts
+website/next-env.d.ts

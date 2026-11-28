@@ -124,17 +124,19 @@ jobs:
         with:
           node-version: "22"
           cache: "pnpm"
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            website/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir website install --frozen-lockfile
       - run: pnpm build
       # Lint what npm would receive, not the workspace: the published
       # package.json is rewritten by publishConfig, and workspace:* by pack.
       # Every exported symbol, as a user imports it, has a doc comment.
       - run: pnpm check:docs
-      # The Material theme loads as a TypeDoc plugin and falls back to the
-      # default theme, without an error, when it does not load. It builds that
-      # way, so only the output shows it: this builds the reference and checks
-      # the theme is in it, that every entry point has its module page, and
-      # that every page in docs/ is rendered.
+      # Builds the Fumadocs site from docs/ and TypeDoc's JSON AST, type-checks
+      # website/, and verifies every entry point, guide page, stylesheet, search
+      # index, llms.txt corpus, and legacy redirect was emitted.
       - run: pnpm check:site
       # A changeset written straight into .changeset/pre/ is skipped by
       # `changeset version` and drops out of the changelog; only the release

@@ -1,0 +1,32 @@
+{
+  "name": "@honeybbq/teamspeak-website",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "node scripts/sync-docs.mjs",
+    "dev": "node scripts/sync-docs.mjs && next dev",
+    "build": "node scripts/sync-docs.mjs && next build && node scripts/postbuild.mjs",
+    "typecheck": "node scripts/sync-docs.mjs && next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "fumadocs-core": "16.19.7",
+    "fumadocs-mdx": "15.6.4",
+    "fumadocs-ui": "npm:@fumadocs/base-ui@16.19.7",
+    "lucide-react": "^1.71.0",
+    "next": "16.4.6",
+    "next-themes": "^0.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/mdx": "^2.0.14",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "postcss": "^8.5.32",
+    "tailwindcss": "^4.3.5",
+    "typescript": "7.0.2"
+  }
+}

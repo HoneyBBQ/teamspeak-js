@@ -34,4 +34,5 @@ jobs:
           scan-args: |-
             --config=osv-scanner.toml
             --lockfile=pnpm-lock.yaml
+            --lockfile=website/pnpm-lock.yaml
             --lockfile=test/types/package-lock.json

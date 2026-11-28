@@ -245,9 +245,6 @@ importers:
       typedoc:
         specifier: 0.28.20
         version: 0.28.20
-      typedoc-material-theme:
-        specifier: ^1.4.1
-        version: 1.4.1(typedoc@0.28.20)
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -578,9 +575,6 @@ packages:
   '@manypkg/tools@2.1.2':
     resolution: {integrity: sha512-6QEf6yqFbETdwGITKq57aYoPfX/3K8XFNwsAlx0C1M7o8cb79sv1M3w+tWuWvIcSbNqrLF7OD7YpZMVVz335hQ==}
     engines: {node: '>=20.0.0'}
-
-  '@material/material-color-utilities@0.3.0':
-    resolution: {integrity: sha512-ztmtTd6xwnuh2/xu+Vb01btgV8SQWYCaK56CkRK8gEkWe5TuDyBcYJ0wgkMRn+2VcE9KUmhvkz+N9GHrqw/C0g==}
 
   '@microsoft/api-extractor-model@7.33.16':
     resolution: {integrity: sha512-MO61eHRI3DDieE9pxNo5xc096NGUQAIKzEPW6IhNNGU9K4EIhRSYiXfroDZX4joNkrWBMzAMp3WhbPGbHG5zHQ==}
@@ -1876,12 +1870,6 @@ packages:
   tweetnacl@0.14.5:
     resolution: {integrity: sha512-KXXFFdAbFXY4geFIwoyNK+f5Z1b7swfXABfL7HXCmoIWMKU3dmS26672A4EeQtDzLKy7SXmfBu51JolvEKwtGA==}
 
-  typedoc-material-theme@1.4.1:
-    resolution: {integrity: sha512-/inKZw8SqZPt+pmawpMhDmXCJQyIm+fHFuGChioyJQICZcX2FyzpwZnyPWcZHmJ09upttWFhti4ZI3hESJNkSA==}
-    engines: {node: '>=18.0.0', npm: '>=8.6.0'}
-    peerDependencies:
-      typedoc: ^0.25.13 || ^0.26.x || ^0.27.x || ^0.28.x
-
   typedoc@0.28.20:
     resolution: {integrity: sha512-uSKqkh8Cr48vllnEy+jdaAgOeR6Y+QCBW7usgUsKj7gJEfR7stw9U/fE49LBnj2tPRKPY0c0EBJSWe9Appmplg==}
     engines: {node: '>= 18', pnpm: '>= 10'}
@@ -2338,8 +2326,6 @@ snapshots:
       jju: 1.4.0
       tinyglobby: 0.2.17
       yaml: 2.9.1
-
-  '@material/material-color-utilities@0.3.0': {}
 
   '@microsoft/api-extractor-model@7.33.16(@types/node@26.6.10)':
     dependencies:
@@ -3385,11 +3371,6 @@ snapshots:
       fsevents: 2.3.3
 
   tweetnacl@0.14.5: {}
-
-  typedoc-material-theme@1.4.1(typedoc@0.28.20):
-    dependencies:
-      '@material/material-color-utilities': 0.3.0
-      typedoc: 0.28.20
 
   typedoc@0.28.20:
     dependencies:

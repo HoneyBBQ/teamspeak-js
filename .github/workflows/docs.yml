@@ -1,7 +1,7 @@
 name: Docs
 
-# The API reference documents the latest release, not main: it is built when a
-# version tag is pushed (or by hand) and published to GitHub Pages.
+# The documentation site and API reference document the latest release, not main:
+# they are built when a version tag is pushed (or by hand) and published to GitHub Pages.
 
 on:
   push:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build the API reference
+    name: Build documentation site
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -29,9 +29,14 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            website/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      # TypeDoc reads the packages' sources directly, so no build is needed.
+      - run: pnpm --dir website install --frozen-lockfile
       - run: pnpm run docs:build
+        env:
+          NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist/docs

@@ -1,0 +1,6 @@
+minimumReleaseAge: 4320
+
+allowBuilds:
+  esbuild: false
+  sharp: false
+  unrs-resolver: false
