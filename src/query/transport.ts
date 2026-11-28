@@ -37,6 +37,9 @@ export interface QueryTransportStats {
  * WebQuery and SSH are served by TeamSpeak 3 (3.12 and 3.3 or later) as well as
  * TeamSpeak 6. The client depends on this interface only, so each transport is
  * a separate piece, and a test or a proxy can supply its own.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export interface QueryTransport {
   /**

@@ -42,6 +42,7 @@ describe("the version table", () => {
 
   it("obeys the row rules", () => {
     for (const [name, row] of entries) {
+      expect(Object.isFrozen(row), name).toBe(true);
       expect(Object.keys(row), name).toEqual(["platform", "version", "sign"]);
       expect(platforms, name).toContain(row.platform);
       expect(row.version, name).toMatch(/^(.+) \[Build: (\d+)\]( [A-Z]+)?$/);
@@ -63,9 +64,11 @@ describe("the version table", () => {
 
   it("is sorted by build, then platform, then version, as the source reads", () => {
     const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-    const declared = [...source.matchAll(/^export const (\w+): ClientVersion = \{$/gm)].map(
-      (m) => m[1]!,
-    );
+    const declared = [
+      ...source.matchAll(
+        /^export const (\w+)\s*:\s*ClientVersion\s*=\s*\/\* @__PURE__ \*\/\s*Object\.freeze\(\s*\{$/gm,
+      ),
+    ].map((m) => m[1]!);
     expect(declared.length).toBe(entries.length);
     expect(new Set(declared)).toEqual(new Set(entries.map(([name]) => name)));
 

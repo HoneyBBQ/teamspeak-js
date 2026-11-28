@@ -63,10 +63,13 @@ const TRANSIENT_SERVER_ERRORS: ReadonlySet<number> = new Set([ErrorCode.ClientIs
  * answering — is.
  *
  * A custom `shouldRetry` replaces this; see `ReconnectOptions`.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
-export function defaultShouldRetry(error: Error | undefined): boolean {
+export function defaultShouldRetry(error: Error): boolean {
   // A refused `login` or `use`, whatever its code; see `noteConnectFailure`.
-  if (error !== undefined && connectRefusals.has(error)) return false;
+  if (connectRefusals.has(error)) return false;
   // The client is connected, or connecting, already: nothing is left to retry.
   if (error instanceof AlreadyConnectedError) return false;
   // An account the server refused, or a transport that is on the wrong side

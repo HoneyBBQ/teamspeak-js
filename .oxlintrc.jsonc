@@ -186,5 +186,5 @@
       "rules": { "import/no-default-export": "off" },
     },
   ],
-  "ignorePatterns": ["dist/**", "node_modules/**"],
+  "ignorePatterns": ["dist/**", "node_modules/**", "website/**"],
 }

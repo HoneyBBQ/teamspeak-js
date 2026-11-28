@@ -101,6 +101,12 @@ export function getSharedSecret2(
 
 // ---- Internal ---------------------------------------------------------------
 
+/** Structural Ed25519 point so emitted declarations carry no external curve import. */
+export interface Ed25519Point<P = unknown> {
+  multiply(scalar: bigint): P;
+  add(other: P): P;
+}
+
 /**
  * Multiply an Ed25519 point by a scalar that may be >= curve order n.
  * Decomposes as: P*s = P*(s mod n) + (P*n)*q  where q = floor(s/n).
@@ -110,19 +116,17 @@ export function getSharedSecret2(
  * For a clamped 255-bit scalar, q is at most 7 (since maxScalar / n < 8),
  * so the second term is computed with at most one extra scalar multiplication.
  */
-export function scalarMultFull(
-  point: InstanceType<typeof ed25519.Point>,
-  scalar: bigint,
-): InstanceType<typeof ed25519.Point> {
+export function scalarMultFull<P extends Ed25519Point<P>>(point: P, scalar: bigint): P {
   const n = ed25519.Point.CURVE().n;
+  const zero = ed25519.Point.ZERO as unknown as P;
   if (scalar < n) {
-    return scalar === 0n ? ed25519.Point.ZERO : point.multiply(scalar);
+    return scalar === 0n ? zero : point.multiply(scalar);
   }
   const remainder = scalar % n;
   const quotient = scalar / n; // integer division, 1 <= quotient <= 7 for clamped scalars
 
   // P * (s mod n)
-  const mainPart = remainder === 0n ? ed25519.Point.ZERO : point.multiply(remainder);
+  const mainPart = remainder === 0n ? zero : point.multiply(remainder);
 
   // (P * n) * q — compute P*n via P*(n-1)+P since multiply() rejects scalar == n
   const pointTimesN = point.multiply(n - 1n).add(point);

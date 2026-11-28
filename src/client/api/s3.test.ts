@@ -1,7 +1,7 @@
 import { Readable, Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { NoDataError, ServerError, asChannelID } from "@honeybbq/teamspeak";
-import type { CommandRequest } from "@honeybbq/teamspeak";
+import type { CommandOptions, CommandRequest } from "@honeybbq/teamspeak";
 import type { Client } from "../client.js";
 import { parseServerCapabilities } from "../capabilities.js";
 import { FileTransferError, S3TransferError, S3UnsupportedError } from "../errors.js";
@@ -31,8 +31,9 @@ function server(extensions: string, ...replies: Array<Array<Record<string, strin
       virtualserver_version: "6.0.0-beta13.1 [Build: 1790080330]",
       virtualserver_capability_extensions: extensions,
     }),
-    send: async (request: CommandRequest) => {
+    send: async (request: CommandRequest, options?: CommandOptions) => {
       sent.push(request);
+      options?.onSent?.();
       const reply = replies.shift() ?? [];
       if (reply instanceof Error) throw reply;
       return reply;
@@ -191,7 +192,14 @@ describe("completeS3FileUpload", () => {
 
   it("names the channel alone", async () => {
     const { client, sent } = s3Server([{ success: "1", return_code: "3" }]);
-    await completeS3FileUpload(client, info, { password: "pw" });
+    let sentNotified = false;
+    await completeS3FileUpload(client, info, {
+      password: "pw",
+      etag: '"etag-1"',
+      onSent: () => {
+        sentNotified = true;
+      },
+    });
     expect(sent).toEqual([
       {
         command: "s3ft_upload_done_notification",
@@ -202,6 +210,7 @@ describe("completeS3FileUpload", () => {
         passwords: ["chpw"],
       },
     ]);
+    expect(sentNotified).toBe(true);
   });
 
   it("reports a server that could not reach its storage", async () => {
@@ -445,14 +454,21 @@ describe("uploadS3FileData", () => {
   const info = { channelID: CID, path: "/a.txt", size: 5n, url: URL_ };
 
   it("puts exactly the signed length, with no credentials of its own", async () => {
-    const { fetch, seen } = storage();
-    await uploadS3FileData(info, new TextEncoder().encode("hello"), { fetch });
+    const { fetch, seen } = storage(new Response(null, { status: 200, headers: { ETag: '"e1"' } }));
+    const result = await uploadS3FileData(info, new TextEncoder().encode("hello"), { fetch });
+    expect(result).toEqual({ etag: '"e1"' });
     expect(seen).toHaveLength(1);
     expect(seen[0]!.method).toBe("PUT");
     expect(seen[0]!.url).toBe(URL_);
     expect(seen[0]!.headers.get("content-length")).toBe("5");
     expect(seen[0]!.headers.get("authorization")).toBeNull();
     expect(seen[0]!.body.toString()).toBe("hello");
+  });
+
+  it("leaves etag undefined when the storage sends none", async () => {
+    const { fetch } = storage(new Response(null, { status: 200 }));
+    const result = await uploadS3FileData(info, new TextEncoder().encode("hello"), { fetch });
+    expect(result).toEqual({ etag: undefined });
   });
 
   it("puts a stream with the signed length", async () => {

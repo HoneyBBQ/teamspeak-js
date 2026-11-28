@@ -566,7 +566,7 @@ describe("join requests", () => {
     const requests: JoinRequest[] = [];
     pub.on("request", (r) => requests.push(r));
     client.notify("notifyjoinstreamrequest", { id: pub.id, clid: "9", msg: "", is_remove: "0" });
-    await requests[0]!.deny("Not today");
+    await requests[0]!.deny({ reason: "Not today" });
     const [respond] = client.commands("respondjoinstreamrequest") as [CommandRequest];
     expect(respond.params).toEqual([
       ["id", STREAM],
@@ -771,7 +771,7 @@ describe("a join request closing", () => {
     expect(a.request.state).toBe("accepted");
 
     const b = await pending();
-    await b.request.deny("no");
+    await b.request.deny({ reason: "no" });
     ask(b.client, b.pub, 9, "1");
     b.client.notify("notifystreamstopped", { clid: String(SELF), id: b.pub.id, reason: "0" });
     expect(b.closed).toEqual([]);
@@ -879,7 +879,7 @@ describe("offers without audio", () => {
     streams.on("warning", (w) => warnings.push(w));
     const r = await request(client, pub);
     await expect(r.accept("a".repeat(10_000))).rejects.toBeInstanceOf(StreamPayloadTooLargeError);
-    await r.deny("no");
+    await r.deny({ reason: "no" });
     expect(warnings).toEqual([]);
   });
 
@@ -1065,7 +1065,7 @@ describe("stopping a stream", () => {
     peer.on("closed", (c) => closed.push(c));
     streams.on("stopped", (e) => stopped.push(e.reason));
 
-    await pub.stop(2);
+    await pub.stop({ reason: 2 });
     const [stop] = client.commands("stopstream") as [CommandRequest];
     expect(stop.params).toEqual([
       ["id", STREAM],
@@ -1084,8 +1084,8 @@ describe("stopping a stream", () => {
   it("defaults the reason to 0 and takes only integers", async () => {
     const { client, streams } = setup();
     const pub = await publishOne(client, streams);
-    await expect(pub.stop(-1)).rejects.toBeInstanceOf(RangeError);
-    await expect(pub.stop(1.5)).rejects.toBeInstanceOf(RangeError);
+    await expect(pub.stop({ reason: -1 })).rejects.toBeInstanceOf(RangeError);
+    await expect(pub.stop({ reason: 1.5 })).rejects.toBeInstanceOf(RangeError);
     await pub.stop();
     expect(param(client.commands("stopstream")[0]!, "reason")).toBe(0);
   });
@@ -2110,7 +2110,7 @@ describe("review fixes", () => {
     const requests: JoinRequest[] = [];
     pub.on("request", (r) => requests.push(r));
     ask(client, pub.id, "9");
-    await requests[0]!.accept("v=0", "welcome | aboard");
+    await requests[0]!.accept("v=0", { message: "welcome | aboard" });
     expect(param(client.commands("respondjoinstreamrequest")[0]!, "msg")).toBe("welcome | aboard");
   });
 
@@ -2331,6 +2331,97 @@ describe("stream lifecycle", () => {
       for (let n = 19; n >= 0; n--) release[n]!(`u${n}`);
       await settle();
       expect(seen).toEqual(Array.from({ length: 20 }, (_, n) => `u${n}`));
+    });
+  });
+
+  it("forwards signal, timeoutMs and onSent on every signalling and lifecycle command", async () => {
+    const { client, streams } = setup();
+    const pub = await publishOne(client, streams);
+    const controller = new AbortController();
+    let sentCount = 0;
+    const cmdOpts = {
+      signal: controller.signal,
+      timeoutMs: 4321,
+      onSent: () => {
+        sentCount++;
+      },
+    };
+
+    const requests: JoinRequest[] = [];
+    pub.on("request", (r) => requests.push(r));
+    client.notify("notifyjoinstreamrequest", { id: pub.id, clid: "9", msg: "", is_remove: "0" });
+    const peer = await requests[0]!.accept("v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n", {
+      message: "ok",
+      ...cmdOpts,
+    });
+    await peer.sendCandidate({ candidate: "c1", sdpMid: "0", sdpMLineIndex: 0 }, cmdOpts);
+    await peer.sendSignal("custom", { x: 1 }, cmdOpts);
+    await peer.sendOffer("v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n", cmdOpts);
+    await peer.close(cmdOpts); // publisher-side close sends nothing
+
+    client.notify("notifyjoinstreamrequest", { id: pub.id, clid: "10", msg: "", is_remove: "0" });
+    await requests[1]!.deny({ reason: "busy", ...cmdOpts });
+    await pub.stop({ reason: 1, ...cmdOpts });
+
+    const view = await watchOne(client, streams);
+    const beforeView = client.sentOptions.length;
+    await view.answer("v=0\r\n", cmdOpts);
+    await view.sendCandidate({ candidate: "c2", sdpMid: "0", sdpMLineIndex: 0 }, cmdOpts);
+    await view.sendSignal("custom", { y: 2 }, cmdOpts);
+    await view.leave(cmdOpts);
+
+    // 1 setupstream + 1 watch joinstreamrequest had no cmdOpts; the 10 commands above did.
+    expect(sentCount).toBe(10);
+    const withOpts = client.sentOptions.filter((o) => o?.timeoutMs === 4321);
+    expect(withOpts).toHaveLength(10);
+    for (const opt of withOpts) {
+      expect(opt?.signal).toBe(controller.signal);
+      expect(opt?.onSent).toBe(cmdOpts.onSent);
+    }
+    expect(client.sentOptions.slice(beforeView)).toHaveLength(4);
+  });
+
+  it("operates on a StreamsClient without view", async () => {
+    const fake = new FakeClient();
+    const bare = {
+      get status() {
+        return fake.status;
+      },
+      get clientID() {
+        return fake.clientID;
+      },
+      get serverCapabilities() {
+        return fake.serverCapabilities;
+      },
+      send: (request: CommandRequest, options?: Parameters<FakeClient["send"]>[1]) =>
+        fake.send(request, options),
+      on: ((event: string, listener: Parameters<FakeClient["on"]>[1]) =>
+        fake.on(event, listener)) as FakeClient["on"],
+    };
+
+    const streams = new Streams(bare);
+    fake.emit("clientEnter", { id: asClientID(5), isStreaming: true });
+    expect(fake.commands("requeststreaminfo").map((r) => param(r, "clid"))).toEqual([5]);
+
+    fake.answer = (r) =>
+      r.command === "clientgetuidfromclid"
+        ? Promise.resolve([
+            { clid: "9", cluid: "uid-from-server", nickname: "Viewer9", mytsid: "" },
+          ])
+        : undefined;
+    const promise = streams.publish({ name: "mine" });
+    await settle();
+    fake.announce(started({ clid: String(SELF), id: STREAM, name: "mine" }));
+    const pub = await promise;
+    const requests: JoinRequest[] = [];
+    pub.on("request", (r) => requests.push(r));
+    fake.notify("notifyjoinstreamrequest", { id: pub.id, clid: "9", msg: "hi", is_remove: "0" });
+    await settle();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.viewer).toMatchObject({
+      clientId: 9,
+      uid: "uid-from-server",
+      nickname: "Viewer9",
     });
   });
 });

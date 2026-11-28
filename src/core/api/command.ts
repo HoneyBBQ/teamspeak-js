@@ -51,7 +51,11 @@ async function exec(
  */
 function commandOptions(options: CommandOptions | undefined): CommandOptions | undefined {
   if (options === undefined) return undefined;
-  return { signal: options.signal, timeoutMs: options.timeoutMs };
+  return {
+    signal: options.signal,
+    timeoutMs: options.timeoutMs,
+    ...(options.onSent === undefined ? {} : { onSent: options.onSent }),
+  };
 }
 
 /**

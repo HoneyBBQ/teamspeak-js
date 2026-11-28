@@ -55,7 +55,7 @@ export interface ReconnectOptions {
    * loop. Each client provides its own default; the voice client's is
    * `defaultShouldRetry` in `@honeybbq/teamspeak/client`.
    */
-  readonly shouldRetry?: ((error: Error | undefined, attempt: number) => boolean) | undefined;
+  readonly shouldRetry?: ((error: Error, attempt: number) => boolean) | undefined;
 }
 
 /**

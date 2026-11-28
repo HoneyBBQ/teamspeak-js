@@ -17,10 +17,13 @@ import { parseCommand } from "../core/internal.js";
 import { FakeSocket, completeCryptoInit, dummyPacket } from "./testing/fake-server.js";
 import {
   ClientStatus,
+  type DisconnectedEvent,
+  ErrorCode,
   type KickedEvent,
   type Logger,
   NotConnectedError,
   Reason,
+  ServerError,
   noopLogger,
 } from "@honeybbq/teamspeak";
 
@@ -468,7 +471,7 @@ describe("being removed by the server", () => {
     expect(disconnected[0]).toBeInstanceOf(RemovedError);
     expect((disconnected[0] as RemovedError).banDurationMs).toBeUndefined();
     expect(client.status).toBe(ClientStatus.Disconnected);
-    expect(defaultShouldRetry(disconnected[0])).toBe(false);
+    expect(defaultShouldRetry(disconnected[0]!)).toBe(false);
   });
 
   it("reports banDurationMs on kicked and RemovedError for a temporary ban, before notification", async () => {
@@ -546,7 +549,7 @@ describe("being removed by the server", () => {
     await settle();
 
     expect(kicked).toEqual([]);
-    expect(defaultShouldRetry(disconnected[0])).toBe(true);
+    expect(defaultShouldRetry(disconnected[0]!)).toBe(true);
   });
 
   // A channel kick arrives as a move, which is not where it used to be looked for.
@@ -576,6 +579,34 @@ describe("being removed by the server", () => {
     await settle();
 
     expect(disconnected).toEqual([undefined]);
+  });
+
+  it("closes a connected session on error 3329 with the ServerError cause and does not reconnect", async () => {
+    const client = await silentServerClient({ reconnect: {} });
+    const connecting = client.connect();
+    await until(() => clientInternals(client).handler.isOpen);
+    completeCryptoInit(clientInternals(client).crypt);
+    clientInternals(client).clid = 5;
+    clientInternals(client).markConnected();
+    await connecting;
+
+    const disconnected: DisconnectedEvent[] = [];
+    client.on("disconnected", (e) => disconnected.push(e));
+
+    clientInternals(client).handler.onPacket?.(
+      commandPacket(
+        "error id=3329 msg=connection\\sfailed,\\syou\\sare\\sbanned extra_msg=flood\\sprevention",
+      ),
+    );
+    await settle();
+
+    expect(client.status).toBe(ClientStatus.Disconnected);
+    expect(disconnected).toHaveLength(1);
+    const event = disconnected[0]!;
+    expect(event.error).toBeInstanceOf(ServerError);
+    expect((event.error as ServerError).code).toBe(ErrorCode.ConnectFailedBanned);
+    expect((event.error as ServerError).extraMessage).toBe("flood prevention");
+    expect(event.willReconnect).toBe(false);
   });
 });
 
@@ -968,5 +999,76 @@ describe("the nickname a reconnect asks for", () => {
       onSentLine(undefined);
       await client.disconnect({ signal: AbortSignal.timeout(50) });
     }
+  });
+});
+
+describe("voiceData and whisper options", () => {
+  it("delivers voiceData directly to listeners and bypasses eventMiddleware", async () => {
+    const middlewareSeen: string[] = [];
+    const client = new Client(generateIdentitySync(0), "127.0.0.1:9987", "Bot", {
+      eventMiddleware: [
+        (next) => (event) => {
+          middlewareSeen.push(event.name);
+          next(event);
+        },
+      ],
+    });
+    clientInternals(client).clid = 5;
+    completeCryptoInit(clientInternals(client).crypt);
+
+    const voicePacket = (): Packet => ({
+      typeFlagged: PacketType.Voice,
+      id: 1,
+      clientID: 0,
+      generationID: 0,
+      // VId=7, CId=9, Codec=4 (OpusVoice), 2 bytes of payload
+      data: new Uint8Array([0, 7, 0, 9, 4, 0xaa, 0xbb]),
+      receivedAt: 123,
+    });
+
+    // With no voiceData listener, even with eventMiddleware installed, nothing runs.
+    clientInternals(client).handler.onPacket?.(voicePacket());
+    await settle();
+    expect(middlewareSeen).toEqual([]);
+
+    const received: Array<{ clientID: number; seq: number; data: Uint8Array }> = [];
+    client.on("voiceData", (e) =>
+      received.push({ clientID: e.clientID, seq: e.seq, data: e.data }),
+    );
+    clientInternals(client).handler.onPacket?.(voicePacket());
+    await settle();
+
+    expect(middlewareSeen).toEqual([]);
+    expect(received).toEqual([{ clientID: 9, seq: 7, data: new Uint8Array([0xaa, 0xbb]) }]);
+  });
+
+  it("accepts trailing VoiceOptions on sendWhisper and sendGroupWhisper", async () => {
+    const { Codec, asClientID: cid } = await import("@honeybbq/teamspeak");
+    const { GroupWhisperScope, GroupWhisperType } = await import("./index.js");
+    const client = await silentServerClient();
+    const connecting = client.connect();
+    await until(() => clientInternals(client).handler.isOpen);
+    completeCryptoInit(clientInternals(client).crypt);
+    clientInternals(client).clid = 5;
+    clientInternals(client).markConnected();
+    await connecting;
+
+    const packets: PacketType[] = [];
+    clientInternals(client).handler.sendWhisperPacket = () => {
+      packets.push(PacketType.VoiceWhisper);
+    };
+    clientInternals(client).handler.sendGroupWhisperPacket = () => {
+      packets.push(PacketType.VoiceWhisper);
+    };
+
+    client.sendWhisper(new Uint8Array([1, 2]), { clients: [cid(9)] }, Codec.OpusVoice, {});
+    client.sendGroupWhisper(
+      new Uint8Array([1, 2]),
+      { type: GroupWhisperType.AllClients, scope: GroupWhisperScope.AllChannels },
+      Codec.OpusVoice,
+      {},
+    );
+    expect(packets).toHaveLength(2);
+    await client.disconnect({ signal: AbortSignal.timeout(50) });
   });
 });

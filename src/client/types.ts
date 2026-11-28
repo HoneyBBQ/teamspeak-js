@@ -42,10 +42,11 @@ export interface EventMap extends ServerEventMap, SessionEventMap {
   /** This client being poked. */
   poked: PokeEvent;
   /**
-   * Audio from another client. Only decoded with a listener or event
-   * middleware. Voice is dropped, counted and reported in a warning at most
-   * every ten seconds, while more than 256 deliveries are waiting: a listener
-   * that cannot keep up loses audio rather than memory.
+   * Audio from another client. Only decoded when there is a listener; delivered
+   * to listeners directly, not to event middleware. Voice is dropped, counted
+   * and reported in a warning at most every ten seconds, while more than 256
+   * deliveries are waiting: a listener that cannot keep up loses audio rather
+   * than memory.
    */
   voiceData: VoiceDataEvent;
   /**
@@ -215,7 +216,7 @@ export type GroupWhisperTarget =
       readonly scope: GroupWhisperScope;
     };
 
-/** What `sendVoice` can be told. Reserved: it has no fields yet. */
+/** What `sendVoice`, `sendWhisper` and `sendGroupWhisper` can be told. Reserved: it has no fields yet. */
 export interface VoiceOptions {}
 
 /** The values of the table below, before freezing. */
@@ -266,7 +267,7 @@ const eventNameValues = {
   ViewChanged: "viewChanged",
   /** This client being poked. */
   Poked: "poked",
-  /** Audio from another client. Only decoded with a listener or event middleware. */
+  /** Audio from another client. Only decoded when there is a listener; bypasses event middleware. */
   VoiceData: "voiceData",
   /**
    * Every notification the server sends, modelled or not, after any event it
@@ -329,7 +330,6 @@ export type ServerEventName =
   | "clientChatComposing"
   | "clientChatClosed"
   | "poked"
-  | "voiceData"
   | "notification";
 
 /** A server event as event middleware sees it. */

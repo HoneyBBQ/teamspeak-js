@@ -1,16 +1,11 @@
 /**
- * Fails when the built site leaves out an entry point or a long-form page.
+ * Fails when the built Fumadocs site leaves out an entry point, a long-form
+ * guide page, its stylesheets, search/LLM indexes, or legacy TypeDoc redirects.
  *
- * TypeDoc renders only the entry points listed in typedoc.jsonc, and names a
- * module after the `@module` tag in its entry file, or after the file when the
- * tag is missing. Neither mistake is a warning: a subpath export left out of
- * the list has no page, and an untagged one gets a page under a bare file
- * name. So this checks the output: every subpath that package.json exports has
- * a module page named for its import path, and every page in docs/ was
- * rendered. Run `pnpm docs:build` first, or use `pnpm check:site`, which does.
+ * Run `pnpm docs:build` first, or use `pnpm check:site`, which does.
  */
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
 const root = resolve("dist/docs");
@@ -21,24 +16,79 @@ const pkg = JSON.parse(readFileSync("package.json", "utf8")) as {
 
 const problems: string[] = [];
 
-// TypeDoc's file name for a module: every character outside [A-Za-z0-9] is `_`.
-const slug = (name: string): string => name.replace(/[^A-Za-z0-9]/g, "_");
-
-for (const subpath of Object.keys(pkg.exports)) {
-  if (subpath === "./package.json") continue;
-  const name = subpath === "." ? pkg.name : `${pkg.name}/${subpath.slice(2)}`;
-  const page = `modules/${slug(name)}.html`;
-  if (!existsSync(resolve(root, page))) {
-    problems.push(
-      `${name} has no module page (${page}): list its entry file in typedoc.jsonc and tag it \`@module ${name}\`.`,
-    );
+function checkNonEmpty(relPath: string, description: string): void {
+  const full = resolve(root, relPath);
+  if (!existsSync(full) || statSync(full).size === 0) {
+    problems.push(`${description} is missing or empty (${relPath}).`);
   }
 }
 
+checkNonEmpty("index.html", "Home page");
+if (!existsSync(resolve(root, ".nojekyll"))) {
+  problems.push("dist/docs/.nojekyll is missing (required so GitHub Pages serves _next/).");
+}
+checkNonEmpty("api/search.json", "Static search index");
+checkNonEmpty("llms.txt", "llms.txt index");
+checkNonEmpty("llms-full.txt", "llms-full.txt corpus");
+
+const nextStatic = resolve(root, "_next/static");
+if (!existsSync(nextStatic)) {
+  problems.push("dist/docs/_next/static is missing.");
+} else {
+  const cssFiles = readdirSync(nextStatic, { recursive: true, encoding: "utf8" }).filter((f) =>
+    f.endsWith(".css"),
+  );
+  if (cssFiles.length === 0) {
+    problems.push("No compiled CSS stylesheet found under dist/docs/_next/static.");
+  }
+}
+
+const ENTRY_SLUGS: Record<string, string> = {
+  ".": "core",
+  "./client": "client",
+  "./query": "query",
+  "./stream": "stream",
+  "./versions": "versions",
+};
+
+const legacyModuleSlug = (name: string): string => name.replace(/[^A-Za-z0-9]/g, "_");
+
+for (const subpath of Object.keys(pkg.exports)) {
+  if (subpath === "./package.json") continue;
+  const slug = ENTRY_SLUGS[subpath];
+  const modName = subpath === "." ? pkg.name : `${pkg.name}/${subpath.slice(2)}`;
+  if (slug === undefined) {
+    problems.push(`${modName} (${subpath}) has no mapping in scripts/check-site.mts.`);
+    continue;
+  }
+  const apiPage = `docs/api/${slug}/index.html`;
+  checkNonEmpty(apiPage, `API module page for ${modName}`);
+
+  const legacyPage = `modules/${legacyModuleSlug(modName)}.html`;
+  checkNonEmpty(legacyPage, `Legacy module redirect for ${modName}`);
+}
+
+const DOC_ROUTE_MAP: Record<string, string> = {
+  "migrating-to-1.0.md": "docs/migrating-to-1-0/index.html",
+  "voice-protocol-responses.md": "docs/measurements/voice-protocol-responses/index.html",
+  "serverquery-responses.md": "docs/measurements/serverquery-responses/index.html",
+};
+
 for (const file of readdirSync("docs").filter((f) => f.endsWith(".md"))) {
-  const page = `documents/${file.replace(/\.md$/, ".html")}`;
-  if (!existsSync(resolve(root, page))) {
-    problems.push(`docs/${file} was not rendered (${page}): add it to projectDocuments.`);
+  const page = DOC_ROUTE_MAP[file] ?? `docs/${file.replace(/\.md$/, "")}/index.html`;
+  checkNonEmpty(page, `Rendered guide page for docs/${file}`);
+
+  const legacyRedirect = `documents/${file.replace(/\.md$/, ".html")}`;
+  checkNonEmpty(legacyRedirect, `Legacy document redirect for docs/${file}`);
+}
+
+for (const expSlug of ["stream", "query"]) {
+  const full = resolve(root, `docs/api/${expSlug}/index.html`);
+  if (existsSync(full)) {
+    const html = readFileSync(full, "utf8");
+    if (!html.includes("@experimental")) {
+      problems.push(`docs/api/${expSlug}/index.html does not carry an @experimental badge.`);
+    }
   }
 }
 
@@ -46,4 +96,6 @@ if (problems.length > 0) {
   for (const p of problems) console.error(p);
   process.exit(1);
 }
-console.log("Every entry point has a module page and every page in docs/ is rendered.");
+console.log(
+  "Fumadocs site verified: all entry points, docs/ pages, search/LLM indexes, and legacy redirects are present.",
+);

@@ -643,9 +643,9 @@ export async function sendChatComposing(
 /**
  * Tell a client that we closed our private chat with it. It is only delivered
  * to a client we have sent a private message to; for any other the server
- * accepts the command and sends nothing. The client receives it as a
- * `notification` named `NotificationName.ClientChatClosed`, since it has no
- * typed event. A ServerQuery connection cannot send it.
+ * accepts the command and sends nothing. On the voice client it arrives as the
+ * `clientChatClosed` event (and on `notification` as
+ * `NotificationName.ClientChatClosed`). A ServerQuery connection cannot send it.
  */
 export async function closePrivateChat(
   client: CommandExecutor,

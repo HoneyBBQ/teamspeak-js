@@ -412,7 +412,7 @@ describe.skipIf(SKIP)("Streams — live", { timeout: 30_000 }, () => {
     const requested = first<JoinRequest>("request", (l) => pub.on("request", l));
     const denied = viewer.watch(info).catch((e: unknown) => e);
     const request = await requested;
-    await request.deny("Denied | not today");
+    await request.deny({ reason: "Denied | not today" });
     const error = await denied;
     expect(error).toBeInstanceOf(StreamJoinDeniedError);
     expect((error as StreamJoinDeniedError).serverMessage).toBe("Denied | not today");
@@ -435,7 +435,7 @@ describe.skipIf(SKIP)("Streams — live", { timeout: 30_000 }, () => {
 
     const requested = first<JoinRequest>("request", (l) => pub.on("request", l));
     const denied = viewer.watch(info).catch((e: unknown) => e);
-    await (await requested).deny("no");
+    await (await requested).deny({ reason: "no" });
     expect(await denied).toBeInstanceOf(StreamJoinDeniedError);
 
     const requests: JoinRequest[] = [];
@@ -514,7 +514,7 @@ describe.skipIf(SKIP)("Streams — live", { timeout: 30_000 }, () => {
     const viewClosed = first<PeerClosed>("closed", (l) => view.on("closed", l));
     const stopped = first<StreamStoppedEvent>("stopped", (l) => viewer.on("stopped", l));
     const ended = first<StreamEnded>("ended", (l) => pub.on("ended", l));
-    await pub.stop(3);
+    await pub.stop({ reason: 3 });
     expect(await viewClosed).toEqual({ cause: "stopped", reason: 3 });
     expect((await stopped).reason).toBe(3);
     expect(await ended).toEqual({ cause: "stopped", reason: 3 });
@@ -738,7 +738,7 @@ describe.skipIf(SKIP)("Streams — live", { timeout: 30_000 }, () => {
       expect(request.viewer.clientId).toBe(b.clientID);
       expect(request.viewer.uid).toBe(b.uid);
       expect(request.viewer.nickname).toBe("ts-js-stream-b");
-      await request.deny("no");
+      await request.deny({ reason: "no" });
       expect(await denied).toBeInstanceOf(StreamJoinDeniedError);
 
       const requests: JoinRequest[] = [];

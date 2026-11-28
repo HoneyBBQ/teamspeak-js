@@ -54,12 +54,12 @@ installed copies of the package.
 Errors live with the code that produces them, so each entry point exports only
 the errors its own code throws:
 
-| Entry point                                        | Errors                                                                                                                                                                                                           |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@honeybbq/teamspeak` (shared by every connection) | `TeamspeakError`, `ServerError`, `CommandTimeoutError`, `NotConnectedError`, `AlreadyConnectedError`, `NoDataError`                                                                                              |
-| `@honeybbq/teamspeak/client` (voice only)          | `ConnectionTimeoutError`, `ConnectionStalledError`, `HandshakeError` and its `PuzzleTooHardError`, `InvalidAddressError`, `InvalidIdentityError`, `FileTransferError`, `RemovedError` (kick, ban or server stop) |
-| `@honeybbq/teamspeak/stream` (streams only)        | `StreamsUnsupportedError`, `StreamJoinDeniedError`, `StreamEndedError`, `StreamPayloadTooLargeError`, `StreamTransportUnsupportedError`                                                                          |
-| `@honeybbq/teamspeak/query` (query only)           | `QueryAuthError`, `GuestAccessError`, `SshHostKeyError`, `MissingDependencyError`, `LineTooLongError`, `WebQueryHttpError`                                                                                       |
+| Entry point                                        | Errors                                                                                                                                                                                                                                                    |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@honeybbq/teamspeak` (shared by every connection) | `TeamspeakError`, `ServerError`, `CommandTimeoutError`, `NotConnectedError`, `AlreadyConnectedError`, `NoDataError`                                                                                                                                       |
+| `@honeybbq/teamspeak/client` (voice only)          | `ConnectionTimeoutError`, `ConnectionStalledError`, `HandshakeError` and its `PuzzleTooHardError`, `InvalidAddressError`, `InvalidIdentityError`, `FileTransferError`, `S3TransferError`, `S3UnsupportedError`, `RemovedError` (kick, ban or server stop) |
+| `@honeybbq/teamspeak/stream` (streams only)        | `StreamsUnsupportedError`, `StreamJoinDeniedError`, `StreamEndedError`, `StreamPayloadTooLargeError`, `StreamTransportUnsupportedError`                                                                                                                   |
+| `@honeybbq/teamspeak/query` (query only)           | `QueryAuthError`, `GuestAccessError`, `SshHostKeyError`, `MissingDependencyError`, `LineTooLongError`, `WebQueryHttpError`                                                                                                                                |
 
 A call that is given a value it cannot use, such as an out-of-range id or an
 option that contradicts another, throws the language's own `TypeError` or
@@ -176,7 +176,7 @@ client.on("notification", (n) => console.log(n.name, n.params));
   would be. The Go SDK recovers a panicking handler and logs it instead.
 - **Middleware.** `eventMiddleware` sees each server event before the listeners
   and may pass it on, replace it or drop it; `connected`, `disconnected`,
-  `kicked` and the view events bypass it. `commandMiddleware` wraps the typed commands, and `lineMiddleware` every command line the
+  `kicked`, `voiceData` and the view events bypass it. `commandMiddleware` wraps the typed commands, and `lineMiddleware` every command line the
   client sends, which is where pacing belongs ([flood control](flood-control.md)). All are
   described above.
 
@@ -190,7 +190,8 @@ default case.
 
 An API that may still change in a minor release is marked `@experimental` in its TSDoc,
 which editors and the API reference show. Today that is the whole
-`@honeybbq/teamspeak/query` entry point, the server view (`client.view` and the
+`@honeybbq/teamspeak/query` and `@honeybbq/teamspeak/stream` entry points, S3 file
+transfer (`*S3*` in `@honeybbq/teamspeak/client`), the server view (`client.view` and the
 view events), `ChannelTree`, the `previous` field of the client-left and channel-deleted
 events, and `getServerVariables`.
 

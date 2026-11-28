@@ -1,9 +1,11 @@
 import { TeamspeakError } from "@honeybbq/teamspeak";
-import type { ClientID, CommandRequest, Unsubscribe } from "@honeybbq/teamspeak";
+import type { ClientID, CommandOptions, CommandRequest, Unsubscribe } from "@honeybbq/teamspeak";
 import { Emitter, MAX_KEPT } from "./emitter.js";
-import { ViewerPeerImpl, noAudioWarning } from "./peer.js";
+import { ViewerPeerImpl, noAudioWarning, pickCommandOptions } from "./peer.js";
 import type { PeerImpl } from "./peer.js";
 import type {
+  JoinAcceptOptions,
+  JoinDenyOptions,
   JoinRequest,
   JoinRequestCloseCause,
   JoinRequestEvents,
@@ -12,6 +14,7 @@ import type {
   PublishedStreamEvents,
   StreamEnded,
   StreamInfo,
+  StreamStopOptions,
   StreamWarning,
   ViewerIdentity,
   ViewerPeer,
@@ -34,9 +37,9 @@ export interface PublishHost {
   /** Pass on something noticed that is let through. */
   warn(warning: StreamWarning): void;
   /** Send a stream command; a stream the server does not know is a StreamEndedError. */
-  send(request: CommandRequest, streamId: string): Promise<void>;
+  send(request: CommandRequest, streamId: string, options?: CommandOptions): Promise<void>;
   /** Send `stopstream` for a stream of this client's; a stream already gone is not an error. */
-  stop(streamId: string, reason: number): Promise<void>;
+  stop(streamId: string, reason: number, options?: CommandOptions): Promise<void>;
   /** What is known of the stream now. */
   info(streamId: string): StreamInfo | undefined;
   /** End the stream here and say so, for `stop()`. */
@@ -95,12 +98,18 @@ class JoinRequestImpl implements JoinRequest {
     }
   }
 
-  async accept(offer: string, message = ""): Promise<ViewerPeer> {
+  async accept(offer: string, options?: JoinAcceptOptions): Promise<ViewerPeer> {
     if (typeof offer !== "string" || offer === "") {
       throw new RangeError("the offer must be a non-empty SDP string");
     }
     this.#assertPending();
-    const request = respondRequest(this.streamId, this.viewer.clientId, message, offer, true);
+    const request = respondRequest(
+      this.streamId,
+      this.viewer.clientId,
+      options?.message ?? "",
+      offer,
+      true,
+    );
     // Before the request is used up: a too long offer may be shortened and tried again.
     assertFits(request);
     if (!hasAudioSection(offer)) {
@@ -112,7 +121,7 @@ class JoinRequestImpl implements JoinRequest {
     // arrives before this returns waits in the peer for its first listener.
     const peer = this.#stream.openViewer(this.viewer.clientId);
     try {
-      await this.#stream.host.send(request, this.streamId);
+      await this.#stream.host.send(request, this.streamId, pickCommandOptions(options));
     } catch (error) {
       this.#state = "failed";
       peer.end({ cause: "closed" });
@@ -121,13 +130,19 @@ class JoinRequestImpl implements JoinRequest {
     return peer;
   }
 
-  async deny(reason = ""): Promise<void> {
+  async deny(options?: JoinDenyOptions): Promise<void> {
     this.#assertPending();
-    const request = respondRequest(this.streamId, this.viewer.clientId, reason, "", false);
+    const request = respondRequest(
+      this.streamId,
+      this.viewer.clientId,
+      options?.reason ?? "",
+      "",
+      false,
+    );
     assertFits(request);
     this.#state = "denied";
     try {
-      await this.#stream.host.send(request, this.streamId);
+      await this.#stream.host.send(request, this.streamId, pickCommandOptions(options));
     } catch (error) {
       this.#state = "failed";
       throw error;
@@ -187,19 +202,21 @@ export class PublishedImpl implements PublishedStream {
     return [...this.#peers.values()];
   }
 
-  async stop(reason = 0): Promise<void> {
+  async stop(options?: StreamStopOptions): Promise<void> {
+    const reason = options?.reason ?? 0;
     if (!Number.isSafeInteger(reason) || reason < 0 || reason > 0xffff_ffff) {
       throw new RangeError("the stop reason must be an integer from 0 to 4294967295");
     }
     if (this.#ended) return;
-    await this.host.stop(this.id, reason);
+    await this.host.stop(this.id, reason, pickCommandOptions(options));
     this.host.stopped(this.id, reason);
   }
 
   /** The peer for a viewer this stream let in. */
   openViewer(clientId: ClientID): ViewerPeerImpl {
     const peer = new ViewerPeerImpl(this.id, clientId, {
-      sendJson: (json) => this.host.send(signalRequest(this.id, clientId, json), this.id),
+      sendJson: (json, options) =>
+        this.host.send(signalRequest(this.id, clientId, json), this.id, options),
       closed: (closing: PeerImpl) => {
         if (this.#peers.get(clientId) !== closing) return;
         this.#peers.delete(clientId);

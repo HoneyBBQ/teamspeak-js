@@ -1,10 +1,12 @@
 import { crc32 } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { avatarFileName } from "./avatars.js";
+import { avatarFileName, removeAvatar } from "./avatars.js";
 import { iconFileName, iconIDOf, setChannelIcon, setServerIcon, removeIcon } from "./icons.js";
 import { asChannelID, asIconID } from "../command/ids.js";
 import { encodeRequest } from "../command/request.js";
-import type { CommandExecutor, CommandRequest } from "../command/request.js";
+import type { CommandExecutor, CommandOptions, CommandRequest } from "../command/request.js";
+import { ErrorCode } from "../errorcode.js";
+import { ServerError } from "../errors.js";
 
 const recording = () => {
   const sent: string[] = [];
@@ -67,5 +69,44 @@ describe("icon ids", () => {
       "serveredit virtualserver_icon_id=0",
       "ftdeletefile cid=0 cpw= name=\\/icon_5",
     ]);
+  });
+});
+
+describe("removeAvatar", () => {
+  it("deletes /avatar_ in channel 0 and returns true, forwarding CommandOptions", async () => {
+    const sent: string[] = [];
+    const seenOptions: Array<CommandOptions | undefined> = [];
+    const client: CommandExecutor = {
+      send: async (request, options) => {
+        sent.push(encodeRequest(request, (p) => p));
+        seenOptions.push(options);
+        return [];
+      },
+    };
+    const controller = new AbortController();
+    const onSent = () => {};
+    expect(await removeAvatar(client, { signal: controller.signal, timeoutMs: 2500, onSent })).toBe(
+      true,
+    );
+    expect(sent).toEqual(["ftdeletefile cid=0 cpw= name=\\/avatar_"]);
+    expect(seenOptions).toEqual([{ signal: controller.signal, timeoutMs: 2500, onSent }]);
+  });
+
+  it("returns false when the server says no avatar file is there (2054), and rethrows other errors", async () => {
+    const none: CommandExecutor = {
+      send: async () => {
+        throw new ServerError(ErrorCode.FileInvalidPath, "invalid file path");
+      },
+    };
+    expect(await removeAvatar(none)).toBe(false);
+
+    const denied: CommandExecutor = {
+      send: async () => {
+        throw new ServerError(ErrorCode.PermissionsClientInsufficient, "insufficient permissions");
+      },
+    };
+    await expect(removeAvatar(denied)).rejects.toMatchObject({
+      code: ErrorCode.PermissionsClientInsufficient,
+    });
   });
 });

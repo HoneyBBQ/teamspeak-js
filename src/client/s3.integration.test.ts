@@ -52,10 +52,10 @@ import {
   uploadS3FileData,
 } from "./api/s3.js";
 import {
-  deleteS3Icon,
   downloadS3Avatar,
   downloadS3Icon,
   removeS3Avatar,
+  removeS3Icon,
   uploadS3Avatar,
   uploadS3Icon,
 } from "./api/s3-avatars.js";
@@ -404,14 +404,14 @@ describe.skipIf(!S3_ADDR)("S3 file transfer — live", () => {
       expect(id).toBe(iconIDOf(data));
       const got = await downloadS3Icon(bystander, id);
       expect(got && Buffer.from(got).equals(data)).toBe(true);
-      await deleteS3Icon(iconOwner, id);
+      await removeS3Icon(iconOwner, id);
       expect(await downloadS3Icon(bystander, id)).toBeUndefined();
     });
 
     it("refuses icons to a client without b_icon_manage", async () => {
       const data = Buffer.from(`icon ${RUN}`);
       await expect(uploadS3Icon(bystander, data)).rejects.toMatchObject({ code: 2049 });
-      await expect(deleteS3Icon(bystander, iconIDOf(data))).rejects.toMatchObject({ code: 2568 });
+      await expect(removeS3Icon(bystander, iconIDOf(data))).rejects.toMatchObject({ code: 2568 });
     });
   });
 

@@ -10,6 +10,9 @@ import type { QueryTransport, QueryTransportStats } from "./transport.js";
  * its answer: a wrong or missing api key, a server that is not a WebQuery. A
  * refusal from the server itself carries a TeamSpeak code and is a
  * `ServerError` instead.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export class WebQueryHttpError extends TeamspeakError {
   /** {@inheritDoc @honeybbq/teamspeak!TeamspeakError.kind} */
@@ -61,7 +64,12 @@ export type WebCredentials =
       readonly apiKey?: never;
     };
 
-/** How a WebQuery is reached. */
+/**
+ * How a WebQuery is reached.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
+ */
 export type WebQueryOptions = WebCredentials & {
   /**
    * The server's base URL, such as `http://127.0.0.1:10080` or
@@ -115,6 +123,9 @@ interface WebAnswer {
  * which the server refuses; and `use` is answered here, by changing the server
  * the following requests address, since the server has no `use` either. It
  * also sends no notifications, so there is nothing to register for.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export class WebQueryTransport implements QueryTransport {
   /** WebQuery has no session for the server to push a notification to. */

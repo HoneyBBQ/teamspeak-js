@@ -200,8 +200,9 @@ client.sendVoice(new Uint8Array(0), Codec.OpusVoice); // the end of speech
   and does not check it.
 - An empty frame marks the end of speech. The server relays it, and listeners
   get a `voiceData` event with empty `data`. Send one when the speaker stops.
-- `sendVoice(data, codec, options?)` takes a `VoiceOptions`, which has no fields
-  yet.
+- `sendVoice(data, codec, options?)`, `sendWhisper(data, targets, codec, options?)`
+  and `sendGroupWhisper(data, target, codec, options?)` take a `VoiceOptions`,
+  which has no fields yet.
 - `sendVoice` throws a `RangeError` for a frame over `MAX_VOICE_FRAME_SIZE` (484
   bytes), before taking a voice packet id, and sends nothing.
 - `sendVoice`, `sendWhisper` and `sendGroupWhisper` throw a `NotConnectedError`
@@ -462,7 +463,8 @@ A TeamSpeak 6 server started with S3 file transfer keeps channel files in an
 S3-compatible bucket and says so: `client.serverCapabilities.extensions`
 includes `ServerExtension.S3` (`"s3"`). The client asks the server for a presigned URL over the voice
 connection and moves the bytes with an HTTPS request to the storage, not through
-the file transfer port. The functions are in `@honeybbq/teamspeak/client`:
+the file transfer port. The functions are in `@honeybbq/teamspeak/client` and
+marked `@experimental`:
 
 ```typescript
 import { ServerExtension } from "@honeybbq/teamspeak";
@@ -489,8 +491,9 @@ The classic file commands still work on such a server, and reach a separate
 store: a file uploaded one way is not listed the other.
 
 `uploadS3File` signs the upload (`initS3FileUpload`), sends the file to the
-storage (`uploadS3FileData`) and tells the server it is stored
-(`completeS3FileUpload`). The last step matters: the server lists a channel's
+storage (`uploadS3FileData`, which returns an `S3UploadResult` with the
+storage's `etag` header when sent) and tells the server it is stored
+(`completeS3FileUpload`, taking `CompleteS3UploadOptions`). The last step matters: the server lists a channel's
 files from a copy it keeps, and reads it from the storage again only when told
 an upload is done. The data is bytes, a `Blob` (`fs.openAsBlob(file)` streams a
 file from disk) or a `Readable` with `{ size }`; the storage refuses a body
@@ -514,17 +517,17 @@ logs. No error message carries it. The requests go through the global `fetch`;
 pass `{ fetch }` to route them through a proxy, trust another certificate
 authority, or watch them.
 
-| Function                                    | Description                                   |
-| ------------------------------------------- | --------------------------------------------- |
-| `initS3FileUpload(client, cid, path, size)` | Sign an upload                                |
-| `uploadS3FileData(info, data, options?)`    | `PUT` the file to the storage                 |
-| `completeS3FileUpload(client, info)`        | Tell the server the upload is stored          |
-| `initS3FileDownload(client, cid, path)`     | Sign a download                               |
-| `downloadS3FileData(info, dest, options?)`  | `GET` the file from the storage into a stream |
-| `listS3Files(client, cid)`                  | Every file in the channel's area              |
-| `deleteS3File(client, cid, paths)`          | Delete one file, or several in one command    |
-| `renameS3File(client, cid, from, to)`       | Rename or move a file within the channel      |
-| `renameS3Files(client, cid, renames)`       | Rename several files in one command           |
+| Function                                    | Description                                             |
+| ------------------------------------------- | ------------------------------------------------------- |
+| `initS3FileUpload(client, cid, path, size)` | Sign an upload                                          |
+| `uploadS3FileData(info, data, options?)`    | `PUT` the file to the storage; returns `S3UploadResult` |
+| `completeS3FileUpload(client, info, opts?)` | Tell the server the upload is stored                    |
+| `initS3FileDownload(client, cid, path)`     | Sign a download                                         |
+| `downloadS3FileData(info, dest, options?)`  | `GET` the file from the storage into a stream           |
+| `listS3Files(client, cid)`                  | Every file in the channel's area                        |
+| `deleteS3File(client, cid, paths)`          | Delete one file, or several in one command              |
+| `renameS3File(client, cid, from, to)`       | Rename or move a file within the channel                |
+| `renameS3Files(client, cid, renames)`       | Rename several files in one command                     |
 
 ### Renaming
 
@@ -542,7 +545,7 @@ rejects when it was not, whatever became of the others.
 ### Avatars and icons
 
 `uploadS3Avatar`, `downloadS3Avatar` and `removeS3Avatar`, and `uploadS3Icon`,
-`downloadS3Icon` and `deleteS3Icon`, are the classic avatar and icon helpers
+`downloadS3Icon` and `removeS3Icon`, are the classic avatar and icon helpers
 over S3: channel 0's S3 file area. An avatar is stored under
 `avatarFileName(uid)` — the server keeps an S3 file under the name it is given,
 where a classic upload is renamed for the uploader — and `uploadS3Avatar` sets

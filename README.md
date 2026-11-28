@@ -23,9 +23,9 @@
 
 <p align="center">
   <a href="https://honeybbq.github.io/teamspeak-js/">Docs</a> ·
-  <a href="https://honeybbq.github.io/teamspeak-js/documents/guide.html">Guide</a> ·
+  <a href="https://honeybbq.github.io/teamspeak-js/docs/guide/">Guide</a> ·
   <a href="https://github.com/HoneyBBQ/teamspeak-js/blob/main/CHANGELOG.md">Changelog</a> ·
-  <a href="https://honeybbq.github.io/teamspeak-js/documents/migrating-to-1.0.html">Migrating to 1.0</a>
+  <a href="https://honeybbq.github.io/teamspeak-js/docs/migrating-to-1-0/">Migrating to 1.0</a>
 </p>
 
 ## Why this library
@@ -45,7 +45,7 @@
 npm install @honeybbq/teamspeak
 ```
 
-1.0 is in beta and published under the `latest` and `beta` tags; Node.js 22.12 or newer is required. Upgrading from 0.x? See [Migrating to 1.0](https://honeybbq.github.io/teamspeak-js/documents/migrating-to-1.0.html).
+1.0 is in beta and published under the `latest` and `beta` tags; Node.js 22.12 or newer is required. Upgrading from 0.x? See [Migrating to 1.0](https://honeybbq.github.io/teamspeak-js/docs/migrating-to-1-0/).
 
 ## Quick start
 
@@ -72,28 +72,28 @@ process.on("SIGINT", () => void client.disconnect());
 
 ## Entry points
 
-| Import                         | What it is                                                                                   | Docs                                                                                  |
-| ------------------------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `@honeybbq/teamspeak`          | What every connection shares: the command language, ids, errors, typed commands, event types | [Design](https://honeybbq.github.io/teamspeak-js/documents/design.html)               |
-| `@honeybbq/teamspeak/client`   | The voice client, identities, file transfers, diagnostics and the retry policy               | [Guide](https://honeybbq.github.io/teamspeak-js/documents/guide.html)                 |
-| `@honeybbq/teamspeak/stream`   | TeamSpeak 6 screen-share signalling; no WebRTC code                                          | [Streams](https://honeybbq.github.io/teamspeak-js/documents/streams.html)             |
-| `@honeybbq/teamspeak/query`    | The ServerQuery client over raw TCP, SSH or WebQuery; `@experimental`                        | [ServerQuery](https://honeybbq.github.io/teamspeak-js/documents/serverquery.html)     |
-| `@honeybbq/teamspeak/versions` | Client versions a server accepts, for the `version` option                                   | [Configuration](https://honeybbq.github.io/teamspeak-js/documents/configuration.html) |
+| Import                         | What it is                                                                                   | Docs                                                                         |
+| ------------------------------ | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `@honeybbq/teamspeak`          | What every connection shares: the command language, ids, errors, typed commands, event types | [Design](https://honeybbq.github.io/teamspeak-js/docs/design/)               |
+| `@honeybbq/teamspeak/client`   | The voice client, identities, file transfers, diagnostics and the retry policy               | [Guide](https://honeybbq.github.io/teamspeak-js/docs/guide/)                 |
+| `@honeybbq/teamspeak/stream`   | TeamSpeak 6 screen-share signalling; no WebRTC code; `@experimental`                         | [Streams](https://honeybbq.github.io/teamspeak-js/docs/streams/)             |
+| `@honeybbq/teamspeak/query`    | The ServerQuery client over raw TCP, SSH or WebQuery; `@experimental`                        | [ServerQuery](https://honeybbq.github.io/teamspeak-js/docs/serverquery/)     |
+| `@honeybbq/teamspeak/versions` | Client versions a server accepts, for the `version` option                                   | [Configuration](https://honeybbq.github.io/teamspeak-js/docs/configuration/) |
 
 ## Documentation
 
-The full API reference is at [honeybbq.github.io/teamspeak-js](https://honeybbq.github.io/teamspeak-js/). The pages below are the long-form guides.
+The full documentation and API reference is at [honeybbq.github.io/teamspeak-js](https://honeybbq.github.io/teamspeak-js/). The pages below are the long-form guides.
 
-- [Guide](https://honeybbq.github.io/teamspeak-js/documents/guide.html): connecting, events, sending and receiving voice, commands, file transfers and identities.
-- [Configuration](https://honeybbq.github.io/teamspeak-js/documents/configuration.html): options, client version, tracing, diagnostics, reconnection, custom transports and server capabilities.
-- [Streams](https://honeybbq.github.io/teamspeak-js/documents/streams.html): watching and publishing TeamSpeak 6 screen shares, running WebRTC in Node and Electron, and interop with the TeamSpeak 6 client.
-- [ServerQuery](https://honeybbq.github.io/teamspeak-js/documents/serverquery.html): the query client and its SSH host-key policy.
-- [Flood control](https://honeybbq.github.io/teamspeak-js/documents/flood-control.html): what the server counts, what each command costs, and line middleware recipes for pacing, resending and keeping a query session open.
-- [Design](https://honeybbq.github.io/teamspeak-js/documents/design.html): errors, ids, absent values, events, stability, and the server behaviour the SDK works around.
-- [Compatibility](https://honeybbq.github.io/teamspeak-js/documents/compatibility.html): supported environments and the differences from the Go SDK.
-- [Architecture](https://honeybbq.github.io/teamspeak-js/documents/architecture.html): source layout and entry points.
+- [Guide](https://honeybbq.github.io/teamspeak-js/docs/guide/): connecting, events, sending and receiving voice, commands, file transfers and identities.
+- [Configuration](https://honeybbq.github.io/teamspeak-js/docs/configuration/): options, client version, tracing, diagnostics, reconnection, custom transports and server capabilities.
+- [Streams](https://honeybbq.github.io/teamspeak-js/docs/streams/): watching and publishing TeamSpeak 6 screen shares, running WebRTC in Node and Electron, and interop with the TeamSpeak 6 client.
+- [ServerQuery](https://honeybbq.github.io/teamspeak-js/docs/serverquery/): the query client and its SSH host-key policy.
+- [Flood control](https://honeybbq.github.io/teamspeak-js/docs/flood-control/): what the server counts, what each command costs, and line middleware recipes for pacing, resending and keeping a query session open.
+- [Design](https://honeybbq.github.io/teamspeak-js/docs/design/): errors, ids, absent values, events, stability, and the server behaviour the SDK works around.
+- [Compatibility](https://honeybbq.github.io/teamspeak-js/docs/compatibility/): supported environments and the differences from the Go SDK.
+- [Architecture](https://honeybbq.github.io/teamspeak-js/docs/architecture/): source layout and entry points.
 - [Examples](https://github.com/HoneyBBQ/teamspeak-js/tree/main/examples): connecting, a voice echo bot, watching a screen share from Node, pacing commands, and ServerQuery events and keepalive.
-- [Migrating to 1.0](https://honeybbq.github.io/teamspeak-js/documents/migrating-to-1.0.html), [voice protocol responses](https://honeybbq.github.io/teamspeak-js/documents/voice-protocol-responses.html) and [ServerQuery responses](https://honeybbq.github.io/teamspeak-js/documents/serverquery-responses.html): reference material.
+- [Migrating to 1.0](https://honeybbq.github.io/teamspeak-js/docs/migrating-to-1-0/), [voice protocol responses](https://honeybbq.github.io/teamspeak-js/docs/measurements/voice-protocol-responses/) and [ServerQuery responses](https://honeybbq.github.io/teamspeak-js/docs/measurements/serverquery-responses/): reference material.
 
 ## Compatibility
 
@@ -103,7 +103,7 @@ The full API reference is at [honeybbq.github.io/teamspeak-js](https://honeybbq.
 | TeamSpeak 6 | Voice protocol, ServerQuery and screen-share signalling               |
 | Node.js     | 22.12 and newer; CI tests 22.12, 24 and 26. ESM only; TypeScript 5.2+ |
 
-Details in [the compatibility page](https://honeybbq.github.io/teamspeak-js/documents/compatibility.html).
+Details in [the compatibility page](https://honeybbq.github.io/teamspeak-js/docs/compatibility/).
 
 ## Related
 

@@ -26,7 +26,7 @@ import type {
 } from "@honeybbq/teamspeak";
 import { FileTransferError } from "../errors.js";
 import { downloadFileData, uploadFileData } from "../transfer.js";
-import { verifyStored, withDialCleanup } from "./upload-checks.js";
+import { DEFAULT_MAX_SIZE, byteChunks, verifyStored, withDialCleanup } from "./upload-checks.js";
 import type { FileTransferOptions } from "../transfer.js";
 
 /**
@@ -138,21 +138,6 @@ function transferOptions(options: FileTransferOptions): FileTransferOptions {
   };
 }
 
-/**
- * How much of a file in memory is handed to the transfer at a time. The
- * `progress` hook counts the bytes as they go out; the whole file as one chunk
- * would be counted, at once, before it was sent.
- */
-const UPLOAD_CHUNK_BYTES = 64 * 1024;
-
-/** The file in chunks of UPLOAD_CHUNK_BYTES, one empty chunk for an empty file. */
-function* chunksOf(data: Uint8Array): Generator<Uint8Array> {
-  if (data.length === 0) yield data;
-  for (let at = 0; at < data.length; at += UPLOAD_CHUNK_BYTES) {
-    yield data.subarray(at, at + UPLOAD_CHUNK_BYTES);
-  }
-}
-
 function sizeOf(data: Uint8Array | Readable, declared: bigint | number | undefined): bigint {
   const size = declared === undefined ? undefined : BigInt(declared);
   if (size !== undefined && (size < 0n || !Number.isInteger(Number(declared)))) {
@@ -232,12 +217,13 @@ export async function uploadFile(
     resume: options.resume,
     signal: options.signal,
     timeoutMs: options.timeoutMs,
+    ...(options.onSent === undefined ? {} : { onSent: options.onSent }),
   });
   // What the server holds is not sent again; a position past the end is for
   // the transfer to refuse.
   const skip = Number(info.seekPosition);
   let source: Readable;
-  if (data instanceof Uint8Array) source = Readable.from(chunksOf(data.subarray(skip)));
+  if (data instanceof Uint8Array) source = Readable.from(byteChunks(data.subarray(skip)));
   else if (skip === 0) source = data;
   else source = pipeline(data, skipBytes(skip), () => {});
   await withDialCleanup(client, info.serverFileTransferID, () =>
@@ -294,6 +280,7 @@ export async function downloadFile(
     seekPosition: options.seekPosition,
     signal: options.signal,
     timeoutMs: options.timeoutMs,
+    ...(options.onSent === undefined ? {} : { onSent: options.onSent }),
   });
   if (options.dest !== undefined) {
     const dest = options.dest;
@@ -324,5 +311,3 @@ export async function downloadFile(
   );
   return Buffer.concat(chunks);
 }
-
-const DEFAULT_MAX_SIZE = 256 * 1024 * 1024;

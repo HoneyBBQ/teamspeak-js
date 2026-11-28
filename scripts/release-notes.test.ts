@@ -77,4 +77,81 @@ describe("renderBody", () => {
     expect(body).toContain(withPR);
     expect(body).not.toContain("Updated dependencies");
   });
+
+  it("renders hand-written major sections with intro prose, #### subheadings, and prose-only ### sections", () => {
+    const handwritten = `# @honeybbq/teamspeak
+
+## 1.0.0
+
+First stable release of \`@honeybbq/teamspeak\`, covering the voice protocol, ServerQuery, and TeamSpeak 6 streams.
+
+Node.js 22.12 or newer is required.
+
+### Highlights
+
+#### Voice Client
+
+- Full TS3 and TS6 handshake and EAX transport.
+- Classic and S3 file, avatar, and icon transfers.
+
+#### ServerQuery
+
+Prose before the query bullets.
+
+- Raw TCP, SSH with host-key checks, and WebQuery.
+
+### Migration
+
+Upgrading from \`0.x\`? Follow \`docs/migrating-to-1.0.md\` for the package split and renamed calls.
+
+Every \`0.x\` import maps to one of the five entry points.
+
+## 1.0.0-beta.31
+
+### Patch Changes
+
+- Earlier beta.
+`;
+    const section = readSection(handwritten, "1.0.0", "pkg");
+    expect(section.get("")).toEqual([
+      "First stable release of `@honeybbq/teamspeak`, covering the voice protocol, ServerQuery, and TeamSpeak 6 streams.",
+      "Node.js 22.12 or newer is required.",
+    ]);
+    expect(section.get("Migration")).toEqual([
+      "Upgrading from `0.x`? Follow `docs/migrating-to-1.0.md` for the package split and renamed calls.",
+      "Every `0.x` import maps to one of the five entry points.",
+    ]);
+
+    const body = renderBody("1.0.0", section);
+    expect(body).toBe(
+      `Install:
+
+\`\`\`sh
+npm install @honeybbq/teamspeak@1.0.0
+\`\`\`
+
+First stable release of \`@honeybbq/teamspeak\`, covering the voice protocol, ServerQuery, and TeamSpeak 6 streams.
+
+Node.js 22.12 or newer is required.
+
+### Highlights
+
+#### Voice Client
+
+- Full TS3 and TS6 handshake and EAX transport.
+- Classic and S3 file, avatar, and icon transfers.
+
+#### ServerQuery
+
+Prose before the query bullets.
+
+- Raw TCP, SSH with host-key checks, and WebQuery.
+
+### Migration
+
+Upgrading from \`0.x\`? Follow \`docs/migrating-to-1.0.md\` for the package split and renamed calls.
+
+Every \`0.x\` import maps to one of the five entry points.`,
+    );
+  });
 });

@@ -9,10 +9,18 @@ import { StreamTransport } from "./stream.js";
  * platform type here would bind the interface to Node's socket class for good,
  * and a caller supplying a TLS socket, a SOCKS proxy's socket or a test double
  * has no reason to hand back that particular class.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export type TcpConnector = (host: string, port: number) => Duplex | Promise<Duplex>;
 
-/** Where a raw ServerQuery listens. */
+/**
+ * Where a raw ServerQuery listens.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
+ */
 export interface TcpOptions {
   /** The server's host. */
   readonly host: string;
@@ -37,6 +45,9 @@ export interface TcpOptions {
  *
  * Resolves once the stream is connected; the server's banner is read and
  * dropped by the transport.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export async function connectTcp(options: TcpOptions): Promise<StreamTransport> {
   const { host, port = 10011, signal, connect = defaultConnect } = options;
