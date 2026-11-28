@@ -108,7 +108,7 @@
     "example": "tsx examples/connect.ts"
   },
   "dependencies": {
-    "@noble/curves": "^2.0.1"
+    "@noble/curves": "^2.4.0"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
@@ -116,13 +116,13 @@
     "@changesets/cli": "^3.0.3",
     "@honeybbq/teamspeak": "link:.",
     "@microsoft/api-extractor": "7.60.1",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.10",
     "@types/ssh2": "^1.15.6",
-    "@vitest/coverage-v8": "5.1.0",
-    "fast-check": "^4.10.2",
-    "oxfmt": "^0.78.0",
-    "oxlint": "^1.90.0",
-    "oxlint-tsgolint": "^7.0.2005",
+    "@vitest/coverage-v8": "5.1.2",
+    "fast-check": "^4.11.0",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.95.0",
+    "oxlint-tsgolint": "^7.0.2008",
     "publint": "^0.3.25",
     "ssh2": "^1.17.0",
     "tsx": "^4.23.15",
@@ -130,9 +130,9 @@
     "typedoc-material-theme": "^1.4.1",
     "typescript": "^7.0.2",
     "typescript-api": "npm:typescript@^6.0.3",
-    "vite": "^8.3.5",
-    "vitest": "^5.0.5",
-    "werift": "^0.27.0"
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2",
+    "werift": "^0.28.0"
   },
   "peerDependencies": {
     "ssh2": "^1.17.0"
