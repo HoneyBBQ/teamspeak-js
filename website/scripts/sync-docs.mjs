@@ -152,15 +152,39 @@ function escapeMdxOutsideCode(markdown) {
       .map((part, idx) => {
         if (idx % 2 === 1) return part;
         return part
-          .replace(/<!--[\s\S]*?-->/g, "")
-          .replace(/\{/g, "\\{")
-          .replace(/\}/g, "\\}")
+          .replaceAll("{", "&#123;")
+          .replaceAll("}", "&#125;")
           .replace(/<(?!\/?(?:br|hr|sup|sub)\b)/gi, "&lt;");
       })
       .join("");
     out.push(escaped);
   }
   return out.join("\n");
+}
+
+function inlineCodeCell(code) {
+  const safe = String(code)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("{", "&#123;")
+    .replaceAll("}", "&#125;")
+    .replaceAll("|", "&#124;");
+  return `<code>${safe}</code>`;
+}
+
+function markdownTableCell(md) {
+  return String(md)
+    .split(/(`+[^`]*`+)/g)
+    .map((part, idx) => {
+      if (idx % 2 === 1) {
+        if (!part.includes("|")) return part;
+        const inner = part.replace(/^`+|`+$/g, "");
+        return inlineCodeCell(inner);
+      }
+      return part.replaceAll("|", "&#124;");
+    })
+    .join("");
 }
 
 const DOC_SLUG_MAP = {
@@ -600,9 +624,11 @@ function renderSymbolSection(item) {
     if (params.length > 0) {
       lines.push("| Parameter | Type | Description |", "| :--- | :--- | :--- |");
       for (const p of params) {
-        const pDesc = renderCommentParts(p.comment?.summary).replace(/\n+/g, " ") || "—";
-        const pType = formatType(p.type).replace(/\|/g, "\\|");
-        lines.push(`| \`${p.name}${p.flags?.isOptional ? "?" : ""}\` | \`${pType}\` | ${pDesc} |`);
+        const pDesc = markdownTableCell(
+          renderCommentParts(p.comment?.summary).replace(/\n+/g, " ") || "—",
+        );
+        const pType = inlineCodeCell(formatType(p.type));
+        lines.push(`| \`${p.name}${p.flags?.isOptional ? "?" : ""}\` | ${pType} | ${pDesc} |`);
       }
       lines.push("");
     }
@@ -627,9 +653,7 @@ function renderSymbolSection(item) {
         const mName = mSig
           ? `${m.name}(${(mSig.parameters ?? []).map((p) => p.name + (p.flags?.isOptional ? "?" : "")).join(", ")})`
           : `${m.name}${m.flags?.isOptional ? "?" : ""}`;
-        lines.push(
-          `| \`${mName}\` | \`${mType.replace(/\|/g, "\\|")}\` | ${mDesc.replace(/\|/g, "\\|")} |`,
-        );
+        lines.push(`| \`${mName}\` | ${inlineCodeCell(mType)} | ${markdownTableCell(mDesc)} |`);
       }
       lines.push("");
     }
@@ -825,7 +849,7 @@ ${platformRows}
       "| :--- | :--- |",
       ...items.map((item) => {
         const expTag = isExperimental(item) ? " **`@experimental`**" : "";
-        const desc = (firstSentence(item) || "—").replace(/\|/g, "\\|");
+        const desc = markdownTableCell(firstSentence(item) || "—");
         return `| [\`${item.name}\`](/docs/api/${modMeta.slug}/${kg.slug}#${slugifyAnchor(item.name)})${expTag} | ${desc} |`;
       }),
       "",
