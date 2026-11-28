@@ -76,7 +76,7 @@ process.on("SIGINT", () => void client.disconnect());
 | ------------------------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `@honeybbq/teamspeak`          | What every connection shares: the command language, ids, errors, typed commands, event types | [Design](https://honeybbq.github.io/teamspeak-js/documents/design.html)               |
 | `@honeybbq/teamspeak/client`   | The voice client, identities, file transfers, diagnostics and the retry policy               | [Guide](https://honeybbq.github.io/teamspeak-js/documents/guide.html)                 |
-| `@honeybbq/teamspeak/stream`   | TeamSpeak 6 screen-share signalling; no WebRTC code                                          | [Streams](https://honeybbq.github.io/teamspeak-js/documents/streams.html)             |
+| `@honeybbq/teamspeak/stream`   | TeamSpeak 6 screen-share signalling; no WebRTC code; `@experimental`                         | [Streams](https://honeybbq.github.io/teamspeak-js/documents/streams.html)             |
 | `@honeybbq/teamspeak/query`    | The ServerQuery client over raw TCP, SSH or WebQuery; `@experimental`                        | [ServerQuery](https://honeybbq.github.io/teamspeak-js/documents/serverquery.html)     |
 | `@honeybbq/teamspeak/versions` | Client versions a server accepts, for the `version` option                                   | [Configuration](https://honeybbq.github.io/teamspeak-js/documents/configuration.html) |
 

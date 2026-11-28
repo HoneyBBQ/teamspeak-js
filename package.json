@@ -40,7 +40,7 @@
     "!src/**/*.typetest.ts",
     "!src/client/testing",
     "!src/stream/testing",
-    "!src/query/**/*.test.ts"
+    "!src/query/testing"
   ],
   "type": "module",
   "sideEffects": false,

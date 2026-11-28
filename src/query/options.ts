@@ -19,6 +19,9 @@ import type { WebCredentials } from "./web.js";
  * `custom` is the escape hatch for anything the three built-in kinds do not
  * cover — a proxy, a tunnel, a test double — and is the only one that cannot
  * be rebuilt from data alone: it is called again for each attempt.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export type QueryTransportOptions =
   | {
@@ -102,10 +105,18 @@ const queryEventCategoryValues = {
  * server that accepts it. `tokenused`: both servers accept it (measured) and
  * then send `notifytokenused`, which carries a privilege key and has no typed
  * event, so it reaches `notification` only.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export const QueryEventCategory: typeof queryEventCategoryValues =
   /* @__PURE__ */ Object.freeze(queryEventCategoryValues);
-/** One of {@link QueryEventCategory}. */
+/**
+ * One of {@link QueryEventCategory}.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
+ */
 export type QueryEventCategory = (typeof QueryEventCategory)[keyof typeof QueryEventCategory];
 
 /**
@@ -125,13 +136,15 @@ export type QueryEventCategory = (typeof QueryEventCategory)[keyof typeof QueryE
  * | `server`                                | `serverEdited`                                                                                                                              |
  * | `channel` (registered for every channel) | `channelCreated`, `channelEdited`, `channelMoved`, `channelDeleted`, `channelDescriptionChanged`, `channelPasswordChanged`, `clientEnter`, `clientLeave`, `clientMoved` |
  * | `textserver`, `textchannel`, `textprivate` | `textMessage`, for the server, the channel and private messages                                                                         |
- * | `bans`                                  | `banUpdated`                                                                                                                                |
  * | `tokenused`                             | none (`notification` only)                                                                                                                  |
  *
  * Leaving a category out leaves its events out: `{ categories: ["textprivate"] }`
  * delivers no channel event. The voice client's events about clients' updates,
  * group changes, subscriptions, plugin commands and typing are not sent to a
  * ServerQuery connection by either server, so this client does not offer them.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export interface QueryEventsOption {
   /**
@@ -142,7 +155,12 @@ export interface QueryEventsOption {
   readonly categories: readonly QueryEventCategory[];
 }
 
-/** How a `QueryClient` connects, logs and behaves. */
+/**
+ * How a `QueryClient` connects, logs and behaves.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
+ */
 export interface QueryClientOptions {
   /** How to reach the server. Required: a client cannot connect without one. */
   readonly transport: QueryTransportOptions;

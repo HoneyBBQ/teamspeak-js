@@ -22,17 +22,12 @@ import {
   avatarFileName,
   deleteFile,
   iconIDOf,
+  removeAvatar,
   setChannelIcon,
 } from "@honeybbq/teamspeak";
 import { Client } from "./client.js";
 import { generateIdentitySync } from "./crypto/identity.js";
-import {
-  downloadAvatar,
-  downloadIcon,
-  removeAvatar,
-  uploadAvatar,
-  uploadIcon,
-} from "./api/avatars.js";
+import { downloadAvatar, downloadIcon, uploadAvatar, uploadIcon } from "./api/avatars.js";
 import { QueryClient } from "../query/client.js";
 import type { QueryClientOptions } from "../query/options.js";
 import type { EventMap } from "./types.js";

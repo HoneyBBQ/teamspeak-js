@@ -11,6 +11,7 @@ import type { ClientLeaveEvent } from '@honeybbq/teamspeak';
 import type { ClientStatus } from '@honeybbq/teamspeak';
 import type { ClientUpdatedEvent } from '@honeybbq/teamspeak';
 import type { CommandExecutor } from '@honeybbq/teamspeak';
+import type { CommandOptions } from '@honeybbq/teamspeak';
 import type { DisconnectedEvent } from '@honeybbq/teamspeak';
 import type { NotificationEvent } from '@honeybbq/teamspeak';
 import type { ServerFamily } from '@honeybbq/teamspeak';
@@ -26,9 +27,19 @@ export interface IceCandidate {
 }
 
 // @public
+export interface JoinAcceptOptions extends CommandOptions {
+    readonly message?: string | undefined;
+}
+
+// @public
+export interface JoinDenyOptions extends CommandOptions {
+    readonly reason?: string | undefined;
+}
+
+// @public
 export interface JoinRequest {
-    accept(offer: string, message?: string): Promise<ViewerPeer>;
-    deny(reason?: string): Promise<void>;
+    accept(offer: string, options?: JoinAcceptOptions): Promise<ViewerPeer>;
+    deny(options?: JoinDenyOptions): Promise<void>;
     readonly message: string;
     on<K extends keyof JoinRequestEvents>(event: K, listener: (payload: JoinRequestEvents[K]) => void): Unsubscribe;
     readonly state: JoinRequestState;
@@ -94,11 +105,11 @@ const joinRequestStateValues: {
 // @public
 export interface Peer {
     readonly clientId: ClientID;
-    close(): Promise<void>;
+    close(options?: CommandOptions): Promise<void>;
     readonly closed: boolean;
     on<K extends keyof PeerEvents>(event: K, listener: (payload: PeerEvents[K]) => void): Unsubscribe;
-    sendCandidate(candidate: IceCandidate): Promise<void>;
-    sendSignal(cmd: string, args: unknown): Promise<void>;
+    sendCandidate(candidate: IceCandidate, options?: CommandOptions): Promise<void>;
+    sendSignal(cmd: string, args: unknown, options?: CommandOptions): Promise<void>;
     readonly streamId: string;
 }
 
@@ -157,7 +168,7 @@ export interface PublishedStream {
     readonly id: string;
     readonly info: StreamInfo;
     on<K extends keyof PublishedStreamEvents>(event: K, listener: (payload: PublishedStreamEvents[K]) => void): Unsubscribe;
-    stop(reason?: number): Promise<void>;
+    stop(options?: StreamStopOptions): Promise<void>;
     viewers(): readonly ViewerPeer[];
 }
 
@@ -306,10 +317,10 @@ export interface StreamsClient extends CommandExecutor {
         readonly extensions: readonly string[];
     };
     readonly status: ClientStatus;
-    readonly view: {
+    readonly view?: {
         readonly clients: ReadonlyMap<ClientID, ClientEntry>;
         client(id: ClientID): ClientEntry | undefined;
-    };
+    } | undefined;
 }
 
 // @public
@@ -365,6 +376,11 @@ const streamSourceValues: {
 };
 
 // @public
+export interface StreamStopOptions extends CommandOptions {
+    readonly reason?: number | undefined;
+}
+
+// @public
 export interface StreamStoppedEvent {
     readonly cause: typeof StreamEndCause.Server | typeof StreamEndCause.Stopped | typeof StreamEndCause.Gone;
     readonly info: StreamInfo;
@@ -405,8 +421,8 @@ const streamTransportValues: {
 
 // @public
 export interface StreamView extends Peer {
-    answer(sdp: string): Promise<void>;
-    leave(): Promise<void>;
+    answer(sdp: string, options?: CommandOptions): Promise<void>;
+    leave(options?: CommandOptions): Promise<void>;
     readonly offer: string;
 }
 
@@ -446,7 +462,7 @@ export interface ViewerIdentity {
 
 // @public
 export interface ViewerPeer extends Peer {
-    sendOffer(sdp: string): Promise<void>;
+    sendOffer(sdp: string, options?: CommandOptions): Promise<void>;
 }
 
 // @public

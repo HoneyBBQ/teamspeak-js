@@ -28,7 +28,7 @@ export function connectSsh(options: SshOptions): Promise<StreamTransport>;
 export function connectTcp(options: TcpOptions): Promise<StreamTransport>;
 
 // @public
-export function defaultShouldRetry(error: Error | undefined): boolean;
+export function defaultShouldRetry(error: Error): boolean;
 
 // @public
 export class GuestAccessError extends TeamspeakError {

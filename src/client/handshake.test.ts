@@ -109,8 +109,9 @@ describe("the version option", () => {
     expect(params["client_version_sign"]).toBe(defaultClientVersion.sign);
   });
 
-  it("keeps the default equal to the table's entry", () => {
+  it("keeps the default equal to the table's entry and frozen", () => {
     expect(defaultClientVersion).toEqual(Windows_3_X_X_5680278000);
+    expect(Object.isFrozen(defaultClientVersion)).toBe(true);
   });
 
   it("sends the platform, version and signature it is given", () => {

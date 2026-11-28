@@ -8,6 +8,9 @@ import type { ServerFamily } from "@honeybbq/teamspeak";
  * stream commands, not even with an error, so `publish` and `watch` refuse
  * before sending rather than wait out a timeout. Before the client has
  * connected no server has named any, and it is refused the same way.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export class StreamsUnsupportedError extends TeamspeakError {
   /** {@inheritDoc @honeybbq/teamspeak!TeamspeakError.kind} */
@@ -50,6 +53,9 @@ export class StreamsUnsupportedError extends TeamspeakError {
  * The server remembers no decision, so a client can ask again, and every ask
  * is relayed to the publisher. A publisher that means to refuse for good can
  * set `rememberDenied`, or leave the request unanswered.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export class StreamJoinDeniedError extends TeamspeakError {
   /** {@inheritDoc @honeybbq/teamspeak!TeamspeakError.kind} */
@@ -82,8 +88,11 @@ export class StreamJoinDeniedError extends TeamspeakError {
 /**
  * A stream command is too long for the server to take. It drops a command
  * line of about 9.2 KB, escaped, without an answer, so the call fails before
- * sending instead of timing out; `MAX_COMMAND_LINE_BYTES` has the exact
- * figure. An SDP offer of a few kilobytes is far under it.
+ * sending instead of timing out; `error.limit` carries the exact figure. An
+ * SDP offer of a few kilobytes is far under it.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export class StreamPayloadTooLargeError extends TeamspeakError {
   /** {@inheritDoc @honeybbq/teamspeak!TeamspeakError.kind} */
@@ -120,6 +129,9 @@ export class StreamPayloadTooLargeError extends TeamspeakError {
  * of, and when the stream ends before its owner answers; a signalling call
  * does when the stream ended under it. The server's
  * own refusal, when there was one, is the `cause`.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export class StreamEndedError extends TeamspeakError {
   /** {@inheritDoc @honeybbq/teamspeak!TeamspeakError.kind} */
@@ -148,6 +160,9 @@ export class StreamEndedError extends TeamspeakError {
  * The stream's media does not travel peer to peer, the one mode this SDK
  * watches: the server announced it in another mode (`StreamInfo.transport`).
  * `watch` rejects with it before sending anything.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export class StreamTransportUnsupportedError extends TeamspeakError {
   /** {@inheritDoc @honeybbq/teamspeak!TeamspeakError.kind} */

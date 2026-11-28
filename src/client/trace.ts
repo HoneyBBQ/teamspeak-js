@@ -21,7 +21,7 @@ export const ConnectPhase: typeof connectPhaseValues =
 export type ConnectPhase = (typeof ConnectPhase)[keyof typeof ConnectPhase];
 
 /** What every milestone of one connection attempt says about the attempt. */
-interface AttemptInfo {
+export interface AttemptInfo {
   /**
    * The attempt's number, from 1. The attempt `connect()` starts is 1; a
    * reconnection attempt carries the retry number the reconnect policy uses,
@@ -172,7 +172,7 @@ export interface DisconnectDoneInfo {
 }
 
 /** A session that had a `sessionStart` has ended, however it ended. */
-export interface SessionEndInfo {
+export interface SessionEndInfo extends AttemptInfo {
   /** The client's ID on the server during the session. */
   readonly clientID: ClientID;
   /**
@@ -182,10 +182,6 @@ export interface SessionEndInfo {
   readonly error: unknown;
   /** Milliseconds since `sessionStart`. */
   readonly durationMs: number;
-  /** The number of the attempt that started the session. */
-  readonly attempt: number;
-  /** Whether the reconnect loop started the attempt that started the session. */
-  readonly reconnect: boolean;
 }
 
 /** The reconnect loop ended without a session. */

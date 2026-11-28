@@ -108,11 +108,11 @@ export function prepareClientPassword(password: string): string {
  * constants, and the client must not load them. A test holds this equal to the
  * table's `Windows_3_X_X_5680278000`.
  */
-export const defaultClientVersion: ClientVersion = {
+export const defaultClientVersion: ClientVersion = /* @__PURE__ */ Object.freeze({
   platform: "Windows",
   version: "3.?.? [Build: 5680278000]",
   sign: "DX5NIYLvfJEUjuIbCidnoeozxIDRRkpq3I9vVMBmE9L2qnekOoBzSenkzsg2lC9CMv8K5hkEzhr2TYUYSwUXCg==",
-};
+});
 
 export function sendClientInit(client: ClientInternals): void {
   const cmd = buildClientInitCommand(client);

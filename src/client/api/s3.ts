@@ -39,7 +39,11 @@ import { FileTransferError, S3TransferError, S3UnsupportedError } from "../error
 import { exactSize, intoStream } from "../transfer.js";
 import { parseFileList } from "./s3-list.js";
 
-/** The channel password an S3 file command needs, and the command's own options. */
+/**
+ * The channel password an S3 file command needs, and the command's own options.
+ *
+ * @experimental New in 1.x and may change in a minor release.
+ */
 export interface S3FileOptions extends CommandOptions {
   /** The channel's password, in cleartext; "" by default (`chpw`). */
   readonly password?: string | undefined;
@@ -52,6 +56,8 @@ export interface S3FileOptions extends CommandOptions {
  * `url` is a credential: whoever holds it can write the file until it expires,
  * after the server's `s3ft-presigned-url-expiration` (300 seconds by default).
  * Keep it out of logs.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export interface S3FileUploadInfo {
   /** The channel whose file area the file goes to. */
@@ -67,6 +73,8 @@ export interface S3FileUploadInfo {
 /**
  * A download the server signed. `url` is a credential as an upload's is: whoever
  * holds it can read the file until it expires.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export interface S3FileDownloadInfo {
   /** The channel whose file area the file is in. */
@@ -77,7 +85,11 @@ export interface S3FileDownloadInfo {
   readonly url: string;
 }
 
-/** One file in a channel's S3 file area. */
+/**
+ * One file in a channel's S3 file area.
+ *
+ * @experimental New in 1.x and may change in a minor release.
+ */
 export interface S3FileEntry {
   /** The file's path from the channel's root, with a leading slash: `/docs/a.txt`. */
   readonly path: string;
@@ -87,7 +99,11 @@ export interface S3FileEntry {
   readonly modifiedAt: Date | undefined;
 }
 
-/** How an S3 transfer reaches the storage. */
+/**
+ * How an S3 transfer reaches the storage.
+ *
+ * @experimental New in 1.x and may change in a minor release.
+ */
 export interface S3TransferOptions {
   /** Abandons the request; it then rejects with the signal's reason. */
   readonly signal?: AbortSignal | undefined;
@@ -99,7 +115,11 @@ export interface S3TransferOptions {
   readonly fetch?: typeof globalThis.fetch | undefined;
 }
 
-/** How {@link downloadS3FileData} reads the file. */
+/**
+ * How {@link downloadS3FileData} reads the file.
+ *
+ * @experimental New in 1.x and may change in a minor release.
+ */
 export interface S3DownloadDataOptions extends S3TransferOptions {
   /**
    * The byte offset to start from, to resume; 0 by default. The bytes written
@@ -107,6 +127,26 @@ export interface S3DownloadDataOptions extends S3TransferOptions {
    * past the end with 416, as an {@link S3TransferError}.
    */
   readonly seekPosition?: bigint | undefined;
+}
+
+/**
+ * What the storage answered to {@link uploadS3FileData}.
+ *
+ * @experimental New in 1.x and may change in a minor release.
+ */
+export interface S3UploadResult {
+  /** The storage's ETag response header, when sent. */
+  readonly etag?: string | undefined;
+}
+
+/**
+ * Options for {@link completeS3FileUpload}.
+ *
+ * @experimental New in 1.x and may change in a minor release.
+ */
+export interface CompleteS3UploadOptions extends S3FileOptions {
+  /** The ETag from {@link uploadS3FileData}, reserved for servers that verify it. */
+  readonly etag?: string | undefined;
 }
 
 /** Refuse before sending unless the server names the S3 extension. */
@@ -152,7 +192,11 @@ function s3Path(path: string): string {
 
 /** The part of the options a command reads. */
 function commandOptions(options: CommandOptions): CommandOptions {
-  return { signal: options.signal, timeoutMs: options.timeoutMs };
+  return {
+    signal: options.signal,
+    timeoutMs: options.timeoutMs,
+    ...(options.onSent === undefined ? {} : { onSent: options.onSent }),
+  };
 }
 
 /** Ask for one presigned URL. */
@@ -207,6 +251,8 @@ async function presign(
  * Rejects with an {@link S3UnsupportedError} unless the server names `"s3"`
  * among its extensions, and with a `TypeError` for a path that cannot be sent
  * (see {@link uploadS3File}).
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function initS3FileUpload(
   client: Client,
@@ -229,6 +275,8 @@ export async function initS3FileUpload(
  * is the 404 of the download itself. A client without download power is
  * refused with 2049 (invalid file permissions), as is a channel that does not
  * exist.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function initS3FileDownload(
   client: Client,
@@ -254,13 +302,16 @@ function succeeded(rows: ReadonlyArray<Record<string, string>>, command: string)
  *
  * Rejects with an {@link S3TransferError} when the server reports that its own
  * request to the storage failed.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function completeS3FileUpload(
   client: Client,
   info: S3FileUploadInfo,
-  options: S3FileOptions = {},
+  options: CompleteS3UploadOptions = {},
 ): Promise<void> {
   assertS3(client);
+  void options.etag;
   // The server reads the channel and nothing else: measured on TeamSpeak 6
   // 6.0.0-beta13.1, it lists the channel again whatever else the command says.
   const rows = await client.send(
@@ -289,6 +340,8 @@ export async function completeS3FileUpload(
  * directories, only paths. A file uploaded without
  * {@link completeS3FileUpload} is missing from it until the server reads the
  * list again. A channel that does not exist has no files.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function listS3Files(
   client: Client,
@@ -323,6 +376,8 @@ export async function listS3Files(
  * permissions), and then nothing is deleted. Rejects with an
  * {@link S3TransferError} when the server reports that its own request to the
  * storage failed.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function deleteS3File(
   client: Client,
@@ -375,7 +430,11 @@ export async function deleteS3File(
   }
 }
 
-/** One file of a {@link renameS3Files} batch: its path now, and the one it moves to. */
+/**
+ * One file of a {@link renameS3Files} batch: its path now, and the one it moves to.
+ *
+ * @experimental New in 1.x and may change in a minor release.
+ */
 export interface S3FileRename {
   /** The file's path now, from the channel's root. */
   readonly oldPath: string;
@@ -399,6 +458,8 @@ export interface S3FileRename {
  * every request's signature refuses (RustFS, versitygw, SeaweedFS and
  * CloudServer did, as S3's signing rules have it), so the rename fails there
  * and the file stays where it was.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function renameS3File(
   client: Client,
@@ -440,6 +501,8 @@ export async function renameS3File(
  * files, or rename them one at a time, to know each outcome. After a batch
  * whose last rename failed, the list the server keeps shows the others a
  * moment later rather than at once.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function renameS3Files(
   client: Client,
@@ -552,15 +615,18 @@ async function request(
  * are refused before anything is sent, and a stream that gives fewer or more
  * fails the upload.
  *
- * Resolves once the storage has answered that it stored the file. Then call
+ * Resolves with the storage's {@link S3UploadResult} (including `etag` when
+ * sent) once the storage has answered that it stored the file. Then call
  * {@link completeS3FileUpload}, or the server does not list it. A failure is an
  * {@link S3TransferError}: 403 for a URL that expired.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function uploadS3FileData(
   info: S3FileUploadInfo,
   data: Uint8Array | Blob | Readable,
   options: S3TransferOptions = {},
-): Promise<void> {
+): Promise<S3UploadResult> {
   const what = `the upload of ${info.path}`;
   // Signed with the URL: the storage refuses a body of another length.
   const init: RequestInit = { method: "PUT", headers: { "content-length": String(info.size) } };
@@ -579,7 +645,9 @@ export async function uploadS3FileData(
   }
   const response = await request(what, info.url, init, options);
   if (!response.ok) throw await storageRefused(what, response);
+  const etag = response.headers.get("etag") ?? undefined;
   await response.body?.cancel().catch(() => {});
+  return { etag };
 }
 
 /**
@@ -589,6 +657,8 @@ export async function uploadS3FileData(
  *
  * A file that is not there is an {@link S3TransferError} with status 404; a URL
  * that expired, one with 403.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function downloadS3FileData(
   info: S3FileDownloadInfo,
@@ -677,6 +747,8 @@ async function writeBody(
 /**
  * How {@link uploadS3File} signs and sends the file: the options of the
  * commands and those of the request. `signal` applies to both.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export interface UploadS3FileOptions extends S3FileOptions, S3TransferOptions {
   /**
@@ -709,6 +781,8 @@ export interface UploadS3FileOptions extends S3FileOptions, S3TransferOptions {
  * reports its own request to the storage failed, is an {@link S3TransferError}. A
  * server that does not name `"s3"` among its extensions is refused with an
  * {@link S3UnsupportedError} before anything is sent.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function uploadS3File(
   client: Client,
@@ -719,8 +793,8 @@ export async function uploadS3File(
 ): Promise<void> {
   const size = sizeOf(data, options.size);
   const info = await initS3FileUpload(client, channelID, path, size, options);
-  await uploadS3FileData(info, data, options);
-  await completeS3FileUpload(client, info, options);
+  const result = await uploadS3FileData(info, data, options);
+  await completeS3FileUpload(client, info, { ...options, etag: result.etag });
 }
 
 function sizeOf(data: Uint8Array | Blob | Readable, declared: bigint | number | undefined): bigint {
@@ -747,6 +821,8 @@ function sizeOf(data: Uint8Array | Blob | Readable, declared: bigint | number | 
 /**
  * How {@link downloadS3File} signs and reads the file. With a `seekPosition`
  * the bytes are the file's from there to its end.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export interface DownloadS3FileOptions extends S3FileOptions, S3DownloadDataOptions {
   /**
@@ -764,13 +840,11 @@ export interface DownloadS3FileOptions extends S3FileOptions, S3DownloadDataOpti
 }
 
 /**
- * Download a file from a channel's S3 file area into memory: sign the download
- * ({@link initS3FileDownload}) and read the file ({@link downloadS3FileData}),
- * in one call. With `options.dest` the bytes go into that stream instead and
- * nothing is held, which is the way to fetch a large file.
+ * Download a file from a channel's S3 file area into `options.dest`: sign the
+ * download ({@link initS3FileDownload}) and stream the file
+ * ({@link downloadS3FileData}), in one call.
  *
- * A file that is not there is an {@link S3TransferError} with status 404. Paths
- * and refusals are as for {@link uploadS3File}.
+ * @experimental New in 1.x and may change in a minor release.
  */
 export function downloadS3File(
   client: Client,
@@ -778,6 +852,17 @@ export function downloadS3File(
   path: string,
   options: DownloadS3FileOptions & { readonly dest: Writable },
 ): Promise<void>;
+/**
+ * Download a file from a channel's S3 file area into memory: sign the download
+ * ({@link initS3FileDownload}) and read the file ({@link downloadS3FileData}),
+ * in one call. With `options.dest` the bytes go into that stream instead and
+ * nothing is held, which is the way to fetch a large file.
+ *
+ * A file that is not there is an {@link S3TransferError} with status 404. Paths
+ * and refusals are as for {@link uploadS3File}.
+ *
+ * @experimental New in 1.x and may change in a minor release.
+ */
 export function downloadS3File(
   client: Client,
   channelID: ChannelID,

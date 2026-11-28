@@ -6,10 +6,10 @@ import type { Client } from "../client.js";
 import { parseServerCapabilities } from "../capabilities.js";
 import { S3TransferError, S3UnsupportedError } from "../errors.js";
 import {
-  deleteS3Icon,
   downloadS3Avatar,
   downloadS3Icon,
   removeS3Avatar,
+  removeS3Icon,
   uploadS3Avatar,
   uploadS3Icon,
 } from "./s3-avatars.js";
@@ -141,7 +141,7 @@ describe("S3 icons", () => {
 
   it("deletes an icon's file", async () => {
     const { client, sent } = server();
-    await deleteS3Icon(client, asIconID(5));
+    await removeS3Icon(client, asIconID(5));
     expect(sent[0]?.params).toContainEqual(["key", "/icon_5"]);
   });
 });

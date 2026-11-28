@@ -24,10 +24,11 @@ export type Section = Map<string, string[]>;
 /**
  * Reads the section of a changelog for a version.
  *
- * An entry is a top-level list item and whatever is indented under it, kept
- * verbatim, links and thanks included. "Updated dependencies" entries, which
- * only name another package's version, are dropped. Throws when the changelog
- * has no section for the version, or the section has no entries.
+ * Keeps intro prose before the first `### ` heading (under `""`), `#### `
+ * subheadings, prose paragraphs, and top-level `- ` list items with whatever is
+ * indented under them, links and thanks included. "Updated dependencies"
+ * entries, which only name another package's version, are dropped. Throws when
+ * the changelog has no section for the version, or the section has no entries.
  */
 export function readSection(changelog: string, version: string, name: string): Section {
   const lines = changelog.split(/\r?\n/);
@@ -37,31 +38,98 @@ export function readSection(changelog: string, version: string, name: string): S
   }
 
   const section: Section = new Map();
-  let group: string | undefined;
+  let group = "";
   let entry: string[] | undefined;
+  let kind: "item" | "prose" | undefined;
+  let fence: string | undefined;
 
   const finish = () => {
-    if (group !== undefined && entry !== undefined) {
+    if (entry !== undefined) {
       while (entry.length > 0 && entry[entry.length - 1] === "") entry.pop();
-      const text = entry.join("\n");
-      if (!text.startsWith("- Updated dependencies")) {
-        const list = section.get(group) ?? [];
-        list.push(text);
-        section.set(group, list);
+      if (entry.length > 0) {
+        const text = entry.join("\n");
+        if (!text.startsWith("- Updated dependencies")) {
+          const list = section.get(group) ?? [];
+          list.push(text);
+          section.set(group, list);
+        }
       }
     }
     entry = undefined;
+    kind = undefined;
   };
 
   for (const line of lines.slice(start + 1)) {
-    if (line.startsWith("## ")) break;
-    if (line.startsWith("### ")) {
+    const trimmed = line.trimStart();
+    if (fence !== undefined) {
+      entry!.push(line);
+      const marker = fence.charAt(0);
+      if (
+        trimmed.startsWith(fence) &&
+        trimmed.slice(fence.length).replaceAll(marker, "").trim() === ""
+      ) {
+        fence = undefined;
+      }
+      continue;
+    }
+
+    if (line.startsWith("## ") && !line.startsWith("### ")) break;
+    if (line.startsWith("### ") && !line.startsWith("#### ")) {
       finish();
       group = line.slice(4).trim();
-    } else if (line.startsWith("- ")) {
+      continue;
+    }
+    if (line.startsWith("#### ")) {
       finish();
       entry = [line];
-    } else if (entry !== undefined) {
+      finish();
+      continue;
+    }
+    if (line.startsWith("- ")) {
+      finish();
+      entry = [line];
+      kind = "item";
+      continue;
+    }
+
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch !== null) {
+      if (
+        kind === "item" &&
+        entry?.[entry.length - 1] === "" &&
+        !line.startsWith(" ") &&
+        !line.startsWith("\t")
+      ) {
+        finish();
+      }
+      fence = fenceMatch[1]!;
+      if (entry === undefined) {
+        entry = [line];
+        kind = "prose";
+      } else {
+        entry.push(line);
+      }
+      continue;
+    }
+
+    if (line === "") {
+      if (kind === "item" && entry !== undefined) entry.push(line);
+      else if (kind === "prose") finish();
+      continue;
+    }
+
+    if (kind === "item" && entry !== undefined) {
+      if (entry[entry.length - 1] === "" && !line.startsWith(" ") && !line.startsWith("\t")) {
+        finish();
+        entry = [line];
+        kind = "prose";
+      } else {
+        entry.push(line);
+      }
+    } else if (entry === undefined) {
+      entry = [line];
+      kind = "prose";
+    } else {
       entry.push(line);
     }
   }
@@ -77,10 +145,22 @@ export function readSection(changelog: string, version: string, name: string): S
 export function renderBody(version: string, section: Section): string {
   const parts = [`Install:\n\n\`\`\`sh\nnpm install @honeybbq/teamspeak@${version}\n\`\`\``];
   for (const [group, entries] of section) {
-    // A multi-paragraph entry keeps its blank lines, so entries are separated
-    // by a line of their own only when one of them has paragraphs.
-    const loose = entries.some((e) => e.includes("\n\n"));
-    parts.push(`### ${group}\n\n${entries.join(loose ? "\n\n" : "\n")}`);
+    if (entries.length === 0) continue;
+    // A multi-paragraph list item keeps its blank lines, so list items are
+    // separated by a line of their own only when one of them has paragraphs.
+    // Prose paragraphs and subheadings always stand apart with blank lines.
+    const loose = entries.some((e) => e.startsWith("- ") && e.includes("\n\n"));
+    let body = "";
+    let prev = "";
+    for (const curr of entries) {
+      if (body !== "") {
+        const sep = prev.startsWith("- ") && curr.startsWith("- ") && !loose ? "\n" : "\n\n";
+        body += sep;
+      }
+      body += curr;
+      prev = curr;
+    }
+    parts.push(group === "" ? body : `### ${group}\n\n${body}`);
   }
   return parts.join("\n\n");
 }

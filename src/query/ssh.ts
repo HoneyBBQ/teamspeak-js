@@ -13,6 +13,9 @@ import type { QueryStream } from "./stream.js";
  * devDependency and are not published with the package. A later release may
  * widen this, and every new member will be optional, so an implementation
  * written today keeps compiling.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export interface SshClient {
   /**
@@ -46,7 +49,12 @@ export interface SshClient {
   off(event: "error", listener: (error: Error) => void): unknown;
 }
 
-/** The channel an SSH client's shell opens: a byte stream, and the errors on it. */
+/**
+ * The channel an SSH client's shell opens: a byte stream, and the errors on it.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
+ */
 export interface SshChannel extends QueryStream {
   /** Report a failure on the stream, as a socket would: the transport reads it. */
   emit(event: "error", error: Error): unknown;
@@ -62,6 +70,9 @@ export interface SshChannel extends QueryStream {
  * agent, a jump host or a key file this transport knows nothing about — hands
  * it over. A factory is asked for one per connection attempt, which a
  * reconnection needs.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export type SshConnection = SshClient | (() => Promise<SshClient>);
 
@@ -469,6 +480,9 @@ async function loadSsh2(): Promise<{ Client: new () => SshClient }> {
  * `knownHosts` and `insecureIgnoreHostKey` was given, and the password is sent
  * only to a server whose key was accepted. With none of them, or with two,
  * this rejects before anything is opened or dialled.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export async function connectSsh(options: SshOptions): Promise<StreamTransport> {
   const { host, port = 10022, signal, connection } = options;

@@ -10,6 +10,24 @@ import type { ChannelID, CommandExecutor, FileUploadInfo } from "@honeybbq/teams
 import { FileTransferError } from "../errors.js";
 import { failedToConnect } from "../transfer.js";
 
+/** The default in-memory download limit: 256 MiB. */
+export const DEFAULT_MAX_SIZE: number = 256 * 1024 * 1024;
+
+/**
+ * How much of a file in memory is handed to the transfer at a time. The
+ * `progress` hook counts the bytes as they go out; the whole file as one chunk
+ * would be counted, at once, before it was sent.
+ */
+const UPLOAD_CHUNK_BYTES = 64 * 1024;
+
+/** The file in chunks of UPLOAD_CHUNK_BYTES, one empty chunk for an empty file. */
+export function* byteChunks(data: Uint8Array): Generator<Uint8Array> {
+  if (data.length === 0) yield data;
+  for (let at = 0; at < data.length; at += UPLOAD_CHUNK_BYTES) {
+    yield data.subarray(at, at + UPLOAD_CHUNK_BYTES);
+  }
+}
+
 /**
  * The server drops a transfer nobody dialled after about 10 seconds (measured
  * on TeamSpeak 3 3.13.8 and TeamSpeak 6 6.0.0: it is gone from `ftlist` at
@@ -65,6 +83,7 @@ export async function verifyStored(
     readonly password?: string | undefined;
     readonly signal?: AbortSignal | undefined;
     readonly timeoutMs?: number | undefined;
+    readonly onSent?: (() => void) | undefined;
   },
 ): Promise<void> {
   let stored: bigint;
@@ -74,6 +93,7 @@ export async function verifyStored(
         password: options.password,
         signal: options.signal,
         timeoutMs: options.timeoutMs,
+        ...(options.onSent === undefined ? {} : { onSent: options.onSent }),
       })
     ).size;
   } catch (error) {

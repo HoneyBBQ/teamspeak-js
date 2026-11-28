@@ -25,7 +25,11 @@ import { S3TransferError } from "../errors.js";
 import { deleteS3File, downloadS3File, uploadS3File } from "./s3.js";
 import type { S3TransferOptions } from "./s3.js";
 
-/** Options for the S3 avatar and icon transfers: the commands' and the requests'. */
+/**
+ * Options for the S3 avatar and icon transfers: the commands' and the requests'.
+ *
+ * @experimental New in 1.x and may change in a minor release.
+ */
 export interface S3AvatarOptions extends CommandOptions, S3TransferOptions {}
 
 const CHANNEL_ZERO = asChannelID(0n);
@@ -57,6 +61,8 @@ async function download(
  * bytes by default; over it, the signing is refused with 2049 (invalid file
  * permissions) and nothing is sent or changed. A file of exactly the limit
  * passes.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function uploadS3Avatar(
   client: Client,
@@ -73,6 +79,8 @@ export async function uploadS3Avatar(
  * The bytes of the S3 avatar of the client with this unique id, or undefined
  * when the storage has none for it (a download of `/<avatarFileName(uid)>` in
  * channel 0, answered 404).
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export function downloadS3Avatar(
   client: Client,
@@ -87,6 +95,8 @@ export function downloadS3Avatar(
  * channel 0, then empty `client_flag_avatar`, which the delete leaves as it
  * was. A client may delete its own avatar only: another's is refused with 2568.
  * Resolves whether or not there was an avatar, as the storage's delete does.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function removeS3Avatar(client: Client, options: CommandOptions = {}): Promise<void> {
   await deleteS3File(client, CHANNEL_ZERO, `/${avatarFileName(client.uid)}`, options);
@@ -103,6 +113,8 @@ export async function removeS3Avatar(client: Client, options: CommandOptions = {
  * Needs `b_icon_manage`, and the size limit is `i_max_icon_filesize`, 8192
  * bytes for a Server Admin: without the one, or over the other, the signing is
  * refused with 2049 (invalid file permissions).
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export async function uploadS3Icon(
   client: Client,
@@ -114,7 +126,11 @@ export async function uploadS3Icon(
   return id;
 }
 
-/** The bytes of an S3 icon, or undefined when the storage has no file for the id. */
+/**
+ * The bytes of an S3 icon, or undefined when the storage has no file for the id.
+ *
+ * @experimental New in 1.x and may change in a minor release.
+ */
 export function downloadS3Icon(
   client: Client,
   id: IconID,
@@ -124,11 +140,13 @@ export function downloadS3Icon(
 }
 
 /**
- * Delete an S3 icon's file (`/icon_<id>` in channel 0). Needs `b_icon_manage`
+ * Remove an S3 icon's file (`/icon_<id>` in channel 0). Needs `b_icon_manage`
  * (2568 without it). A channel, group or client that still names the icon
- * keeps the id; deleting a file that is not there succeeds.
+ * keeps the id; removing a file that is not there succeeds.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
-export async function deleteS3Icon(
+export async function removeS3Icon(
   client: Client,
   id: IconID,
   options: CommandOptions = {},

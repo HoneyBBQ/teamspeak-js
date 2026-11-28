@@ -9,8 +9,9 @@
  * does not run on TypeScript 7. Run `pnpm build` first.
  */
 
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type * as TS from "typescript-api";
 
 // The compiler API ships with TypeScript 6's JavaScript implementation; the
@@ -111,4 +112,24 @@ if (undocumented.size > 0) {
   console.log(`\n${undocumented.size} exported symbols have no doc comment.`);
   process.exit(1);
 }
+
+function findDts(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "docs") continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...findDts(full));
+    else if (entry.name.endsWith(".d.ts")) out.push(full);
+  }
+  return out;
+}
+
+const leaked = findDts(resolve("dist"))
+  .filter((file) => readFileSync(file, "utf8").includes("@noble/curves"))
+  .map((file) => file.replace(process.cwd() + "/", ""));
+for (const file of leaked) console.log(`${file}: leaks @noble/curves into published declarations`);
+if (leaked.length > 0) {
+  process.exit(1);
+}
+
 console.log("Every exported symbol is documented.");

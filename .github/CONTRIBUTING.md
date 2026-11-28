@@ -44,13 +44,14 @@ The code is one package, `@honeybbq/teamspeak`, at the repository root, with
 one directory per entry point:
 
 - `src/core` is what every connection shares: the command language, ids,
-  errors and the typed commands. It imports nothing from the other two.
+  errors and the typed commands. It imports nothing from the other entry points.
 - `src/client` is the voice client (`@honeybbq/teamspeak/client`).
 - `src/query` is the ServerQuery client (`@honeybbq/teamspeak/query`). It is
   exported, but marked `@experimental`: its API may change in a minor release.
 - `src/stream` is TeamSpeak 6 streams (`@honeybbq/teamspeak/stream`), the signalling
   of a screen share. It takes a client through the `StreamsClient` interface and
-  imports neither `client` nor `query`; it is marked `@beta`.
+  imports neither `client` nor `query`; it is marked `@experimental`: its API may
+  change in a minor release.
 
 `src/client` and `src/query` use the core's public API through its package name,
 `@honeybbq/teamspeak`, and take plumbing only from `../core/internal.js`. They

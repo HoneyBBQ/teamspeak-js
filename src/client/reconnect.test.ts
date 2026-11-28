@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { defaultShouldRetry } from "./reconnect.js";
-import { AlreadyConnectedError, ServerError } from "@honeybbq/teamspeak";
+import { AlreadyConnectedError, ServerError, TeamspeakError } from "@honeybbq/teamspeak";
 import { FileTransferError, InvalidAddressError } from "./errors.js";
 
 describe("defaultShouldRetry", () => {
@@ -43,8 +43,7 @@ describe("defaultShouldRetry", () => {
     expect(defaultShouldRetry(new InvalidAddressError("x:0", "bad port"))).toBe(false);
   });
 
-  it("treats no error at all as worth retrying", () => {
-    // A clean close with no error is a dropped socket, not a refusal.
-    expect(defaultShouldRetry(undefined)).toBe(true);
+  it("treats a plain TeamspeakError as worth retrying", () => {
+    expect(defaultShouldRetry(new TeamspeakError("connection closed"))).toBe(true);
   });
 });

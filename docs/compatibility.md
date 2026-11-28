@@ -47,9 +47,21 @@ with the same semantics, apart from what the languages make differ:
   instead, the old session's `disconnected` before the new session's
   `connected`, since a Go handler that blocks on its own delivery would
   deadlock.
-- `connected`: both deliver it once `connect()` has succeeded. A listener added
-  right after `connect()` resolves still hears it here; Go's event goroutine may
-  run first, so register `OnConnected` before `Connect`.
+- `ServerFamily`: an unknown server family is `"unknown"` (`ServerFamily.Unknown`)
+  here and `""` (`ServerFamilyUnknown`, Go's zero string) in Go.
+- `setQueryLogin` resolves to the generated password `string` here, where Go's
+  `SetQueryLogin` returns a `QueryLoginSecret` struct whose `String` method
+  redacts the password.
+- `removeAvatar` (like `removeIcon`) is in the root entry `@honeybbq/teamspeak`
+  so both `Client` and `QueryClient` can call it, while `uploadAvatar`,
+  `downloadAvatar`, `uploadIcon` and `downloadIcon` are in
+  `@honeybbq/teamspeak/client` (in Go, `Commands.RemoveAvatar` is on `Commands`
+  and the transfer helpers are on `client.Client`).
+- `connected`: on the voice `Client`, both deliver it once `connect()` has
+  succeeded; a listener added right after `connect()` resolves still hears it
+  here, whereas on `QueryClient` (which awaits `connected` inside `connect()`)
+  and in Go (where the event goroutine may run first) register the listener
+  before `connect()` / `Connect`.
 - Streams: a `signal` and `timeoutMs` where Go has a `context.Context`;
   `dispose()`, which reports to the `error` event, where Go has `Close(ctx)`,
   which returns what failed; one `watch` that takes the id or the `StreamInfo`
@@ -59,7 +71,10 @@ with the same semantics, apart from what the languages make differ:
   `TypeError`; Go's `On…` methods are inert there and log one warning.
 - S3 file transfer: a `fetch` where Go takes an `*http.Client`. Go's
   `UploadS3File` takes bytes, and a stream goes through its three steps;
-  `uploadS3File` here also takes a `Blob` or a `Readable` of a declared size.
-  `downloadS3File` holds at most 256 MiB by default, as `downloadFile` does; Go
-  holds 64 MiB, as its `DownloadFile` does. `deleteS3File` takes one path or
-  several, where Go has `DeleteS3File` and `DeleteS3Files`.
+  `uploadS3File` here also takes a `Blob` or a `Readable` of a declared size,
+  `uploadS3FileData` returns `S3UploadResult` (`{ etag }`), and
+  `completeS3FileUpload` takes `CompleteS3UploadOptions`. `downloadS3File` holds
+  at most 256 MiB by default, as `downloadFile` does; Go holds 64 MiB, as its
+  `DownloadFile` does. `deleteS3File` takes one path or several, where Go has
+  `DeleteS3File` and `DeleteS3Files`; deleting an S3 icon is `removeS3Icon`
+  (`RemoveS3Icon` in Go).

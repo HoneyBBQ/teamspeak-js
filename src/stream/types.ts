@@ -6,6 +6,7 @@ import type {
   ClientStatus,
   ClientUpdatedEvent,
   CommandExecutor,
+  CommandOptions,
   DisconnectedEvent,
   NotificationEvent,
   ServerFamily,
@@ -18,6 +19,9 @@ import type {
 /**
  * What `Streams` needs of a client: a voice `Client` is one, and so is a test
  * double with these members.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface StreamsClient extends CommandExecutor {
   /** Where the client is in its connection's life. */
@@ -33,11 +37,17 @@ export interface StreamsClient extends CommandExecutor {
     readonly version: string;
     readonly extensions: readonly string[];
   };
-  /** The clients the client knows of, which `Streams` reads for those that stream. */
-  readonly view: {
-    readonly clients: ReadonlyMap<ClientID, ClientEntry>;
-    client(id: ClientID): ClientEntry | undefined;
-  };
+  /**
+   * The clients the client knows of, which `Streams` reads on attachment for
+   * those already streaming and for viewer identities; optional so a stand-in
+   * need not implement `Client.view`.
+   */
+  readonly view?:
+    | {
+        readonly clients: ReadonlyMap<ClientID, ClientEntry>;
+        client(id: ClientID): ClientEntry | undefined;
+      }
+    | undefined;
   /** Every notification the server sends. */
   on(event: "notification", listener: (event: NotificationEvent) => void): Unsubscribe;
   /** A client coming into view. */
@@ -68,12 +78,18 @@ const streamSourceValues = {
 /**
  * What a stream shows. The server stores any number, so a stream from a client
  * that sends another value reports it as the number.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const StreamSource: typeof streamSourceValues =
   /* @__PURE__ */ Object.freeze(streamSourceValues);
 /**
  * One of {@link StreamSource}. May gain members in a minor release: a
  * `switch` over it needs a default case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type StreamSource = (typeof StreamSource)[keyof typeof StreamSource];
 
@@ -91,12 +107,18 @@ const streamAccessibilityValues = {
 /**
  * Who a stream says may watch it. Only the publisher enforces it: the server
  * relays every request. A value outside the four is reported as the number.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const StreamAccessibility: typeof streamAccessibilityValues =
   /* @__PURE__ */ Object.freeze(streamAccessibilityValues);
 /**
  * One of {@link StreamAccessibility}. May gain members in a minor release: a
  * `switch` over it needs a default case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type StreamAccessibility = (typeof StreamAccessibility)[keyof typeof StreamAccessibility];
 
@@ -110,17 +132,26 @@ const streamTransportValues = {
  * directly, is the one mode this SDK publishes and watches. A server may
  * announce a stream in another mode; it is reported as the number, and
  * `watch` refuses it.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const StreamTransport: typeof streamTransportValues =
   /* @__PURE__ */ Object.freeze(streamTransportValues);
 /**
  * One of {@link StreamTransport}. May gain members in a minor release: a
  * `switch` over it needs a default case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type StreamTransport = (typeof StreamTransport)[keyof typeof StreamTransport];
 
 /**
  * A stream, as the server describes it.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface StreamInfo {
   /** The stream's id, assigned by the server. */
@@ -158,6 +189,9 @@ export interface StreamInfo {
 /**
  * An ICE candidate, in the shape of the browser's `RTCIceCandidateInit`, so one
  * passes to `addIceCandidate` as it is.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface IceCandidate {
   /** The candidate line, such as `candidate:1 1 udp 2122260223 …`. */
@@ -171,6 +205,9 @@ export interface IceCandidate {
 /**
  * A signalling message the SDK has no name for, or that was not shaped as the
  * ones it has: handed over rather than dropped.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface RawSignal {
   /** The message's `cmd`; empty when the JSON had none. */
@@ -202,17 +239,26 @@ const peerCloseCauseValues = {
 } as const;
 /**
  * Why a peer closed.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const PeerCloseCause: typeof peerCloseCauseValues =
   /* @__PURE__ */ Object.freeze(peerCloseCauseValues);
 /**
  * One of {@link PeerCloseCause}. May gain members in a minor release: a
  * `switch` over it needs a default case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type PeerCloseCause = (typeof PeerCloseCause)[keyof typeof PeerCloseCause];
 
 /**
  * A peer closing.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface PeerClosed {
   /** Why it closed. */
@@ -225,6 +271,9 @@ export interface PeerClosed {
  * The events of a peer. An event that happens before a listener for it has
  * been added is kept and delivered to the first listener, so nothing is lost
  * in the time between receiving a peer and attaching to it.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface PeerEvents {
   /** A renegotiation offer from the publisher: an SDP. */
@@ -256,6 +305,9 @@ const peerEventNameValues = {
  * The names of the events `Peer.on()` takes, as constants.
  * `on(PeerEventName.Offer, ...)` and `on("offer", ...)` are the same call,
  * and both give the listener the same payload type.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const PeerEventName: typeof peerEventNameValues =
   /* @__PURE__ */ Object.freeze(peerEventNameValues);
@@ -263,6 +315,9 @@ export const PeerEventName: typeof peerEventNameValues =
  * One of {@link PeerEventName}, and so a key of {@link PeerEvents}.
  * May gain members in a minor release: a `switch` over it needs a default
  * case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type PeerEventName = (typeof PeerEventName)[keyof typeof PeerEventName];
 
@@ -280,6 +335,9 @@ void peerEventNameNamesAreEvents;
 /**
  * One end of a stream's signalling with one other client. SDP and ICE are
  * opaque strings here: any WebRTC stack can be plugged in.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface Peer {
   /** The stream. */
@@ -291,13 +349,13 @@ export interface Peer {
   /** Listen for an event; returns a function that removes the listener. */
   on<K extends keyof PeerEvents>(event: K, listener: (payload: PeerEvents[K]) => void): Unsubscribe;
   /** Send an ICE candidate. */
-  sendCandidate(candidate: IceCandidate): Promise<void>;
+  sendCandidate(candidate: IceCandidate, options?: CommandOptions): Promise<void>;
   /**
    * Send a signalling message the SDK has no method for, as `{"cmd":…,"args":…}`.
    * The server relays it unseen, and a receiver that does not understand the
    * shape drops it without a word.
    */
-  sendSignal(cmd: string, args: unknown): Promise<void>;
+  sendSignal(cmd: string, args: unknown, options?: CommandOptions): Promise<void>;
   /**
    * Stop sending and delivering for this peer. On a viewer's side this also
    * leaves the stream. The publisher's side sends nothing: the server has no
@@ -305,11 +363,14 @@ export interface Peer {
    * server and may keep signalling, which is ignored, and may ask again, which
    * is a new request. Stop the stream to end it for everyone.
    */
-  close(): Promise<void>;
+  close(options?: CommandOptions): Promise<void>;
 }
 
 /**
  * The publisher's end for one accepted viewer.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface ViewerPeer extends Peer {
   /**
@@ -317,25 +378,31 @@ export interface ViewerPeer extends Peer {
    * `JoinRequest.accept`. The server relays the message unseen, and whether a
    * viewer takes it is up to the viewer: renegotiation has not been tried.
    */
-  sendOffer(sdp: string): Promise<void>;
+  sendOffer(sdp: string, options?: CommandOptions): Promise<void>;
 }
 
 /**
  * The viewer's end of a stream it was let into.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface StreamView extends Peer {
   /** The publisher's SDP offer. */
   readonly offer: string;
   /** Send the SDP answer to the offer. */
-  answer(sdp: string): Promise<void>;
+  answer(sdp: string, options?: CommandOptions): Promise<void>;
   /** Leave the stream: the same as `close()`. */
-  leave(): Promise<void>;
+  leave(options?: CommandOptions): Promise<void>;
 }
 
 // ---- Publishing -------------------------------------------------------------
 
 /**
  * Who asked to watch.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface ViewerIdentity {
   /** The client's id. */
@@ -363,12 +430,18 @@ const joinRequestStateValues = {
 } as const;
 /**
  * Where a join request stands.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const JoinRequestState: typeof joinRequestStateValues =
   /* @__PURE__ */ Object.freeze(joinRequestStateValues);
 /**
  * One of {@link JoinRequestState}. May gain members in a minor release: a
  * `switch` over it needs a default case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type JoinRequestState = (typeof JoinRequestState)[keyof typeof JoinRequestState];
 
@@ -381,18 +454,27 @@ const joinRequestCloseCauseValues = {
 } as const;
 /**
  * Why a request stopped waiting for an answer.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const JoinRequestCloseCause: typeof joinRequestCloseCauseValues =
   /* @__PURE__ */ Object.freeze(joinRequestCloseCauseValues);
 /**
  * One of {@link JoinRequestCloseCause}. May gain members in a minor release: a
  * `switch` over it needs a default case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type JoinRequestCloseCause =
   (typeof JoinRequestCloseCause)[keyof typeof JoinRequestCloseCause];
 
 /**
  * A pending join request closing without an answer.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface JoinRequestClosed {
   /** Why it closed. */
@@ -402,6 +484,9 @@ export interface JoinRequestClosed {
 /**
  * The events of a join request. As for a peer, one that happens before a
  * listener is added is delivered to the first.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface JoinRequestEvents {
   /**
@@ -425,6 +510,9 @@ const joinRequestEventNameValues = {
  * The names of the events `JoinRequest.on()` takes, as constants.
  * `on(JoinRequestEventName.Closed, ...)` and `on("closed", ...)` are the same call,
  * and both give the listener the same payload type.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const JoinRequestEventName: typeof joinRequestEventNameValues =
   /* @__PURE__ */ Object.freeze(joinRequestEventNameValues);
@@ -432,6 +520,9 @@ export const JoinRequestEventName: typeof joinRequestEventNameValues =
  * One of {@link JoinRequestEventName}, and so a key of {@link JoinRequestEvents}.
  * May gain members in a minor release: a `switch` over it needs a default
  * case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type JoinRequestEventName = (typeof JoinRequestEventName)[keyof typeof JoinRequestEventName];
 
@@ -451,10 +542,46 @@ void joinRequestEventNameCoverEvents;
 void joinRequestEventNameNamesAreEvents;
 
 /**
+ * Options for {@link JoinRequest.accept}.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export interface JoinAcceptOptions extends CommandOptions {
+  /** A message sent to the viewer with the offer; `""` by default. */
+  readonly message?: string | undefined;
+}
+
+/**
+ * Options for {@link JoinRequest.deny}.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export interface JoinDenyOptions extends CommandOptions {
+  /** A reason shown to the viewer for the denial; `""` by default. */
+  readonly reason?: string | undefined;
+}
+
+/**
+ * Options for {@link PublishedStream.stop}.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export interface StreamStopOptions extends CommandOptions {
+  /** An integer stop reason passed to the viewers (0 to 4294967295); 0 by default. */
+  readonly reason?: number | undefined;
+}
+
+/**
  * A client asking to watch a stream this client publishes. The server relays
  * every request, from any channel, and enforces neither `viewerLimit` nor
  * `accessibility`: deciding is the publisher's job, and nothing is accepted
  * for it. A request is answered once.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface JoinRequest {
   /** The stream asked for. */
@@ -472,20 +599,20 @@ export interface JoinRequest {
   ): Unsubscribe;
   /**
    * Let the viewer in, with the SDP offer it will answer and, optionally, a
-   * message that goes with it. Resolves with the peer once the server took
+   * message in `options.message`. Resolves with the peer once the server took
    * the answer. Throws if the request was answered
    * or is no longer pending, and with a `StreamPayloadTooLargeError`, before
    * sending and without using the request up, when the offer is too long.
    * An offer with no `m=audio` section is sent as it is, with a
    * `"offer-without-audio"` warning on `Streams`.
    */
-  accept(offer: string, message?: string): Promise<ViewerPeer>;
+  accept(offer: string, options?: JoinAcceptOptions): Promise<ViewerPeer>;
   /**
-   * Refuse, with a reason the viewer sees. The server forgets a refusal, so the
-   * viewer may ask again; with `rememberDenied`, requests from this client's
-   * unique identifier are then left unanswered.
+   * Refuse, with an optional `options.reason` the viewer sees. The server
+   * forgets a refusal, so the viewer may ask again; with `rememberDenied`,
+   * requests from this client's unique identifier are then left unanswered.
    */
-  deny(reason?: string): Promise<void>;
+  deny(options?: JoinDenyOptions): Promise<void>;
 }
 
 /** The values of the table below, before freezing. */
@@ -506,17 +633,26 @@ const streamEndCauseValues = {
 } as const;
 /**
  * Why a published stream ended.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const StreamEndCause: typeof streamEndCauseValues =
   /* @__PURE__ */ Object.freeze(streamEndCauseValues);
 /**
  * One of {@link StreamEndCause}. May gain members in a minor release: a
  * `switch` over it needs a default case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type StreamEndCause = (typeof StreamEndCause)[keyof typeof StreamEndCause];
 
 /**
  * A published stream ending.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface StreamEnded {
   /** Why it ended. Always set: a `reason` of 0 alone does not say. */
@@ -532,6 +668,9 @@ export interface StreamEnded {
 /**
  * The events of a published stream. As for a peer, one that happens before a
  * listener is added is delivered to the first.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface PublishedStreamEvents {
   /** A client asking to watch. */
@@ -551,6 +690,9 @@ const publishedStreamEventNameValues = {
  * The names of the events `PublishedStream.on()` takes, as constants.
  * `on(PublishedStreamEventName.Request, ...)` and `on("request", ...)` are the same call,
  * and both give the listener the same payload type.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const PublishedStreamEventName: typeof publishedStreamEventNameValues =
   /* @__PURE__ */ Object.freeze(publishedStreamEventNameValues);
@@ -558,6 +700,9 @@ export const PublishedStreamEventName: typeof publishedStreamEventNameValues =
  * One of {@link PublishedStreamEventName}, and so a key of {@link PublishedStreamEvents}.
  * May gain members in a minor release: a `switch` over it needs a default
  * case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type PublishedStreamEventName =
   (typeof PublishedStreamEventName)[keyof typeof PublishedStreamEventName];
@@ -579,6 +724,9 @@ void publishedStreamEventNameNamesAreEvents;
 
 /**
  * A stream this client publishes.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface PublishedStream {
   /** The stream's id. */
@@ -595,17 +743,20 @@ export interface PublishedStream {
   /** The viewers let in and still there. */
   viewers(): readonly ViewerPeer[];
   /**
-   * Stop the stream, for everyone. `reason` is an integer the server passes to
-   * the viewers (0 by default); it stores 0 for anything else. Resolves once the
-   * server took the command, with the stream ended here too: the server tells
-   * the one who stopped nothing. A stream the server no longer knows counts as
-   * stopped.
+   * Stop the stream, for everyone. `options.reason` is an integer the server
+   * passes to the viewers (0 by default); it stores 0 for anything else.
+   * Resolves once the server took the command, with the stream ended here too:
+   * the server tells the one who stopped nothing. A stream the server no longer
+   * knows counts as stopped.
    */
-  stop(reason?: number): Promise<void>;
+  stop(options?: StreamStopOptions): Promise<void>;
 }
 
 /**
  * How `Streams.publish` starts a stream.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface PublishOptions {
   /** The stream's name. */
@@ -632,6 +783,9 @@ export interface PublishOptions {
 
 /**
  * How `Streams.watch` asks to watch.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface WatchOptions {
   /** A message for the publisher, shown with the request. */
@@ -646,6 +800,9 @@ export interface WatchOptions {
 
 /**
  * How a `Streams` behaves.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface StreamsOptions {
   /**
@@ -661,6 +818,9 @@ export interface StreamsOptions {
 
 /**
  * A stream ending, as `Streams` reports it.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface StreamStoppedEvent {
   /** The stream, as it was last known. */
@@ -682,6 +842,9 @@ export interface StreamStoppedEvent {
 /**
  * A viewer joining or leaving a stream, as the server tells the owner, the
  * other viewers and, for a join, the clients of the owner's channel.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface StreamViewerEvent {
   /** The stream. */
@@ -697,18 +860,27 @@ const streamWarningCodeValues = {
 } as const;
 /**
  * Why `Streams` warns.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const StreamWarningCode: typeof streamWarningCodeValues =
   /* @__PURE__ */ Object.freeze(streamWarningCodeValues);
 /**
  * One of {@link StreamWarningCode}. May gain members in a minor release: a
  * `switch` over it needs a default case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type StreamWarningCode = (typeof StreamWarningCode)[keyof typeof StreamWarningCode];
 
 /**
  * Something the SDK noticed and did not stop: the offer or message goes out
  * unchanged.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface StreamWarning {
   /** What was noticed. */
@@ -723,6 +895,9 @@ export interface StreamWarning {
 
 /**
  * The events of `Streams`.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export interface StreamsEventMap {
   /**
@@ -774,6 +949,9 @@ const streamsEventNameValues = {
  * The names of the events `Streams.on()` takes, as constants.
  * `on(StreamsEventName.Started, ...)` and `on("started", ...)` are the same call,
  * and both give the listener the same payload type.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export const StreamsEventName: typeof streamsEventNameValues =
   /* @__PURE__ */ Object.freeze(streamsEventNameValues);
@@ -781,6 +959,9 @@ export const StreamsEventName: typeof streamsEventNameValues =
  * One of {@link StreamsEventName}, and so a key of {@link StreamsEventMap}.
  * May gain members in a minor release: a `switch` over it needs a default
  * case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export type StreamsEventName = (typeof StreamsEventName)[keyof typeof StreamsEventName];
 

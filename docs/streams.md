@@ -9,7 +9,8 @@ package has no WebRTC dependency.
 
 TeamSpeak does not document this protocol. The live tests run it against the TeamSpeak 6
 server 6.0.0-beta13.1, interop with the TeamSpeak 6 client 6.0.0-beta5 (macOS) was observed
-by hand, and a TeamSpeak update may break it. Streams are used on a server that names `STREAM_P2P` among its extensions
+by hand, and a TeamSpeak update may break it; the entry point is marked `@experimental`, so
+its API may change in a minor release. Streams are used on a server that names `STREAM_P2P` among its extensions
 (`client.serverCapabilities.extensions`), as TeamSpeak 6 does. On any other, `publish` and
 `watch` throw a `StreamsUnsupportedError` before sending anything: a TeamSpeak 3 server names
 no extension and does not answer the stream commands at all.
@@ -65,7 +66,7 @@ for each one, with nothing accepted for you.
 const stream = await streams.publish({ name: "My screen", source: "screen" });
 
 stream.on("request", async (request) => {
-  if (!allowed(request.viewer)) return request.deny("Not today");
+  if (!allowed(request.viewer)) return request.deny({ reason: "Not today" });
 
   const pc = new RTCPeerConnection({ iceServers });
   for (const track of capture.getTracks()) pc.addTrack(track, capture);
@@ -120,7 +121,10 @@ The events below are the names in `StreamsEventName`, `PublishedStreamEventName`
 |                                        | `closed`       | The peer closed; `cause` is `"closed"`, `"left"`, `"stopped"`, `"disconnected"` or `"disposed"`.  |
 
 `StreamView` and `ViewerPeer` are both a `Peer`: `sendCandidate`, `sendSignal` and `close`.
-`StreamView` adds `offer`, `answer` and `leave`; `ViewerPeer` adds `sendOffer`. An event that
+`StreamView` adds `offer`, `answer` and `leave`; `ViewerPeer` adds `sendOffer`. Every
+signalling and lifecycle call (`accept`, `deny`, `stop`, `answer`, `leave`, `sendOffer`,
+`sendCandidate`, `sendSignal` and `close`) takes trailing command options (`signal`,
+`timeoutMs`, `onSent`). An event that
 happens before a listener is added is kept for the first listener, up to 256 of each.
 
 | Error                             | Thrown                                                                                                                                    |

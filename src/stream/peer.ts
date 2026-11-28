@@ -1,5 +1,5 @@
 import { TeamspeakError } from "@honeybbq/teamspeak";
-import type { ClientID, Unsubscribe } from "@honeybbq/teamspeak";
+import type { ClientID, CommandOptions, Unsubscribe } from "@honeybbq/teamspeak";
 import { Emitter, MAX_KEPT } from "./emitter.js";
 import type {
   IceCandidate,
@@ -19,12 +19,22 @@ import {
   parseSignal,
 } from "./wire.js";
 
+/** Pick the command options `client.send` reads. */
+export function pickCommandOptions(options?: CommandOptions): CommandOptions | undefined {
+  if (options === undefined) return undefined;
+  return {
+    signal: options.signal,
+    timeoutMs: options.timeoutMs,
+    onSent: options.onSent,
+  };
+}
+
 /** What a peer needs of the `Streams` that made it. */
 export interface PeerLink {
   /** Send a signalling JSON to the other end. */
-  sendJson(json: string): Promise<void>;
+  sendJson(json: string, options?: CommandOptions): Promise<void>;
   /** Tell the server this end is leaving; absent where there is nothing to tell. */
-  leave?(): Promise<void>;
+  leave?(options?: CommandOptions): Promise<void>;
   /** The peer closed, whoever closed it. */
   closed(peer: PeerImpl): void;
   /** Something happened that nobody awaits, such as an event dropped for want of a listener. */
@@ -82,18 +92,18 @@ export class PeerImpl implements Peer {
     return this.#emitter.on(event, listener);
   }
 
-  sendCandidate(candidate: IceCandidate): Promise<void> {
-    return this.#send(() => candidateJson(candidate));
+  sendCandidate(candidate: IceCandidate, options?: CommandOptions): Promise<void> {
+    return this.#send(() => candidateJson(candidate), options);
   }
 
-  sendSignal(cmd: string, args: unknown): Promise<void> {
-    return this.#send(() => encodeSignal(cmd, args));
+  sendSignal(cmd: string, args: unknown, options?: CommandOptions): Promise<void> {
+    return this.#send(() => encodeSignal(cmd, args), options);
   }
 
-  async close(): Promise<void> {
+  async close(options?: CommandOptions): Promise<void> {
     if (this.#closed) return;
     this.end({ cause: "closed" });
-    await this.#link.leave?.();
+    await this.#link.leave?.(pickCommandOptions(options));
   }
 
   /** Warn that an offer for this peer has no audio section. */
@@ -102,13 +112,13 @@ export class PeerImpl implements Peer {
   }
 
   /** Send a message of the subclasses'. */
-  protected send(json: string): Promise<void> {
-    return this.#send(() => json);
+  protected send(json: string, options?: CommandOptions): Promise<void> {
+    return this.#send(() => json, options);
   }
 
-  async #send(json: () => string): Promise<void> {
+  async #send(json: () => string, options?: CommandOptions): Promise<void> {
     if (this.#closed) throw new TeamspeakError("the peer is closed");
-    await this.#link.sendJson(json());
+    await this.#link.sendJson(json(), pickCommandOptions(options));
   }
 
   /** A signalling JSON from the other end. */
@@ -142,9 +152,9 @@ export class PeerImpl implements Peer {
 
 /** The publisher's end for one accepted viewer. */
 export class ViewerPeerImpl extends PeerImpl implements ViewerPeer {
-  sendOffer(sdp: string): Promise<void> {
+  sendOffer(sdp: string, options?: CommandOptions): Promise<void> {
     if (!hasAudioSection(sdp)) this.warnWithoutAudio();
-    return this.send(offerJson(sdp));
+    return this.send(offerJson(sdp), options);
   }
 }
 
@@ -157,11 +167,11 @@ export class StreamViewImpl extends PeerImpl implements StreamView {
     this.offer = offer;
   }
 
-  answer(sdp: string): Promise<void> {
-    return this.send(answerJson(sdp));
+  answer(sdp: string, options?: CommandOptions): Promise<void> {
+    return this.send(answerJson(sdp), options);
   }
 
-  leave(): Promise<void> {
-    return this.close();
+  leave(options?: CommandOptions): Promise<void> {
+    return this.close(options);
   }
 }

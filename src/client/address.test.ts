@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isIpAddress, joinHostPort, splitHostPort } from "./address.js";
+
+vi.mock("node:dns/promises", () => ({
+  lookup: (host: string) =>
+    Promise.reject(
+      Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" }),
+    ),
+}));
 
 describe("TeamSpeak address helpers", () => {
   it("keeps bracketed IPv6 normalized when adding a port", () => {
@@ -58,9 +65,11 @@ describe("connecting to an address that cannot be one", () => {
   it("wraps a failed lookup in a TeamspeakError with the cause", async () => {
     const { Client } = await import("./client.js");
     const { generateIdentitySync } = await import("./crypto/identity.js");
+    const { FakeSocket } = await import("./testing/fake-server.js");
     const { TeamspeakError } = await import("@honeybbq/teamspeak");
     const client = new Client(generateIdentitySync(0), "no-such-host.invalid:9987", "Bot", {
       resolver: { resolve: async () => [] },
+      socketFactory: () => new FakeSocket(),
     });
     const error: unknown = await client.connect().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(TeamspeakError);

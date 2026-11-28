@@ -11,7 +11,7 @@ Install it, and import from the entry that holds what you need.
 | `@honeybbq/teamspeak`          | The command language, branded ids, errors and `ErrorCode`, the typed commands such as `listChannels`, the event types, and what every client shares: `ClientStatus`, reconnection policy |
 | `@honeybbq/teamspeak/client`   | The voice `Client`, identities, file transfer data, diagnostics, the retry policy, and the errors only the voice client throws                                                           |
 | `@honeybbq/teamspeak/query`    | The `QueryClient` for ServerQuery over TCP, SSH and WebQuery, new in 1.0 (`@experimental`)                                                                                               |
-| `@honeybbq/teamspeak/stream`   | TeamSpeak 6 screen share signalling, new in 1.0                                                                                                                                          |
+| `@honeybbq/teamspeak/stream`   | TeamSpeak 6 screen share signalling, new in 1.0 (`@experimental`)                                                                                                                        |
 | `@honeybbq/teamspeak/versions` | The client versions a server accepts, for the `version` option, new in 1.0                                                                                                               |
 
 All are ESM-only, as 0.x was; on Node 22.12 and later `require()` loads them
@@ -19,9 +19,12 @@ too. Each entry exports only its own symbols. The code samples below name
 symbols without import lines: `Client`, `Identity`, `generateIdentity`,
 `parseIdentity`, `uidFromPublicKey`, the voice client's errors
 (`HandshakeError`, `ConnectionTimeoutError`, `RemovedError`,
-`InvalidAddressError`, `InvalidIdentityError`, `FileTransferError`),
+`InvalidAddressError`, `InvalidIdentityError`, `FileTransferError`,
+`S3TransferError`, `S3UnsupportedError`),
+`uploadAvatar`, `downloadAvatar`, `uploadIcon`, `downloadIcon`,
 `defaultShouldRetry`, `EventMap` and `unknownServerCapabilities` come from
-`@honeybbq/teamspeak/client`; everything else, the typed commands, ids,
+`@honeybbq/teamspeak/client`; everything else, the typed commands (including
+`removeAvatar` and `removeIcon`), ids,
 `ServerError`, `ErrorCode`, `NotConnectedError`, `NoDataError`,
 `CommandTimeoutError`, `CommandMiddleware`, the event types and `escape`,
 comes from `@honeybbq/teamspeak`. That includes what every kind of client
@@ -270,8 +273,9 @@ under the handshake's public key.
 `{ clients: [clid, …], channels: [cid, …] }`, in place of a bare list of client
 ids; either list may be left out, but not both. `sendGroupWhisper` is the call
 for server groups, channel groups and the other group targets.
-`sendVoice(data, codec, options?)` takes a `VoiceOptions`, which has no fields
-yet.
+`sendVoice(data, codec, options?)`, `sendWhisper(data, targets, codec, options?)`
+and `sendGroupWhisper(data, target, codec, options?)` take an optional trailing
+`VoiceOptions`, which has no fields yet.
 
 ## Errors
 

@@ -4,6 +4,9 @@ import type { QueryTransport, QueryTransportStats } from "./transport.js";
 /**
  * The part of a duplex byte stream a line transport uses. A `node:net` socket
  * is one; so is an SSH shell channel, or a test double.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export interface QueryStream {
   /** Write bytes to the peer; `callback` runs once they are flushed, with the failure if any. */
@@ -28,6 +31,9 @@ const QUIT_WAIT_MS = 1_000;
  *
  * Both greet with a two-line banner, `TS3` and a welcome sentence, before any
  * answer. It is skipped, so the client sees only answers and notifications.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
  */
 export class StreamTransport implements QueryTransport {
   /** A raw TCP connection and an SSH session both carry pushed notifications. */

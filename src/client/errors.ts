@@ -102,6 +102,8 @@ export class FileTransferError extends TeamspeakError {
  * An S3 file transfer failed: the storage answered a request with an HTTP
  * error, a request got no answer, or the server reports that its own request
  * to the storage failed. The message names the file, never the presigned URL.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export class S3TransferError extends FileTransferError {
   /** {@inheritDoc @honeybbq/teamspeak!TeamspeakError.kind} */
@@ -151,6 +153,8 @@ export class S3TransferError extends FileTransferError {
  * with an error that names no command, so they would wait out their timeout.
  * Before the client has connected no server has named any, and it is refused
  * the same way.
+ *
+ * @experimental New in 1.x and may change in a minor release.
  */
 export class S3UnsupportedError extends TeamspeakError {
   /** {@inheritDoc @honeybbq/teamspeak!TeamspeakError.kind} */

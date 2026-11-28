@@ -18,6 +18,10 @@
  * const view = await streams.watch(streamId);
  * ```
  *
+ * @experimental This entry point is new and may change in a minor release: the
+ * TeamSpeak 6 stream signalling protocol is undocumented and still settling.
+ * Pin a version and read the changelog if you depend on it.
+ *
  * @module @honeybbq/teamspeak/stream
  */
 
@@ -31,6 +35,8 @@ export {
 } from "./errors.js";
 export type {
   IceCandidate,
+  JoinAcceptOptions,
+  JoinDenyOptions,
   JoinRequest,
   JoinRequestClosed,
   JoinRequestEvents,
@@ -46,6 +52,7 @@ export type {
   StreamsClient,
   StreamsEventMap,
   StreamsOptions,
+  StreamStopOptions,
   StreamStoppedEvent,
   StreamView,
   StreamWarning,

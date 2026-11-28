@@ -1306,7 +1306,14 @@ export class Client implements CommandExecutor, AsyncDisposable {
    * a whisper, but the rest of what decides whether voice is relayed does: see
    * `sendVoice`.
    */
-  sendWhisper(data: Uint8Array, targets: WhisperTargets, codec: Codec): void {
+  sendWhisper(
+    data: Uint8Array,
+    targets: WhisperTargets,
+    codec: Codec,
+    options?: VoiceOptions,
+  ): void {
+    // Reserved: VoiceOptions has no fields to read yet.
+    void options;
     if (!this.#canSend(false)) throw new NotConnectedError();
     this.#handler.sendWhisperPacket(data, [...(targets.clients ?? [])], codec, [
       ...(targets.channels ?? []),
@@ -1321,7 +1328,14 @@ export class Client implements CommandExecutor, AsyncDisposable {
    * RangeError for a type, scope or group id the packet cannot hold. Whether
    * a client hears it is the server's decision, as for `sendWhisper`.
    */
-  sendGroupWhisper(data: Uint8Array, target: GroupWhisperTarget, codec: Codec): void {
+  sendGroupWhisper(
+    data: Uint8Array,
+    target: GroupWhisperTarget,
+    codec: Codec,
+    options?: VoiceOptions,
+  ): void {
+    // Reserved: VoiceOptions has no fields to read yet.
+    void options;
     if (!this.#canSend(false)) throw new NotConnectedError();
     const id = "group" in target ? target.group : 0n;
     this.#handler.sendGroupWhisperPacket(data, target.type, target.scope, id, codec);
@@ -1678,7 +1692,7 @@ export class Client implements CommandExecutor, AsyncDisposable {
   #handleVoicePacket(payload: Uint8Array, whisper: boolean, receivedAt: number): void {
     // Audio arrives fifty times a second per speaker; build no event nobody
     // will see.
-    if (!this.#listeners.get("voiceData")?.length && this.#eventMiddlewares.length === 0) return;
+    if (!this.#listeners.get("voiceData")?.length) return;
     if (this.#queue.length > MAX_PENDING_DELIVERIES) {
       this.#dropVoice();
       return;
@@ -1692,17 +1706,14 @@ export class Client implements CommandExecutor, AsyncDisposable {
     // Copied: the packet's buffer is reused once this returns, and a listener
     // runs later.
     const data = payload.slice(5);
-    this.#emitServerEvent({
-      name: "voiceData",
-      payload: {
-        session: this.#sessionCount,
-        clientID: asClientID(clientId),
-        whisper,
-        seq,
-        codec: payload[4]!,
-        data,
-        receivedAt,
-      },
+    this.#emit("voiceData", {
+      session: this.#sessionCount,
+      clientID: asClientID(clientId),
+      whisper,
+      seq,
+      codec: payload[4]!,
+      data,
+      receivedAt,
     });
   }
 
@@ -1899,9 +1910,7 @@ export class Client implements CommandExecutor, AsyncDisposable {
     // under the public dummy key can fail an attempt, never stop the client.
     if (err?.code === ErrorCode.ConnectFailedBanned) {
       this.#logger.warn("banned by the server, closing the connection");
-      setImmediate(() => {
-        this.disconnect().catch(() => {});
-      });
+      this.#removedByServer(err);
     }
   }
 

@@ -31,7 +31,6 @@ import type { FileDownloadInfo } from '@honeybbq/teamspeak';
 import type { FileDownloadOptions } from '@honeybbq/teamspeak';
 import type { FileUploadInfo } from '@honeybbq/teamspeak';
 import type { FileUploadOptions } from '@honeybbq/teamspeak';
-import { HostMessageMode } from '@honeybbq/teamspeak';
 import { IconID } from '@honeybbq/teamspeak';
 import type { LineMiddleware } from '@honeybbq/teamspeak';
 import { Listener } from '@honeybbq/teamspeak';
@@ -60,8 +59,6 @@ export interface AddrResolver {
     }): Promise<readonly ResolvedAddr[]>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "AttemptInfo" needs to be exported by the entry point index.d.ts
-//
 // @public
 export interface AttemptFailedInfo extends AttemptInfo {
     readonly durationMs: number;
@@ -72,13 +69,15 @@ export interface AttemptFailedInfo extends AttemptInfo {
 }
 
 // @public
-interface AttemptInfo {
+export interface AttemptInfo {
     readonly attempt: number;
     readonly reconnect: boolean;
 }
 
 // @public
-export type AvatarTransferOptions = Pick<FileTransferOptions, "signal" | "trace">;
+export interface AvatarTransferOptions extends CommandOptions, Pick<FileTransferOptions, "idleTimeoutMs" | "trace"> {
+    readonly maxSize?: number | undefined;
+}
 
 // @public
 export class Client implements CommandExecutor, AsyncDisposable {
@@ -106,9 +105,9 @@ export class Client implements CommandExecutor, AsyncDisposable {
     once<K extends keyof EventMap>(event: K, listener: Listener<EventMap, K>): Unsubscribe;
     get roundTrip(): RoundTripEstimate | undefined;
     send(request: CommandRequest, options?: CommandOptions): Promise<Record<string, string>[]>;
-    sendGroupWhisper(data: Uint8Array, target: GroupWhisperTarget, codec: Codec): void;
+    sendGroupWhisper(data: Uint8Array, target: GroupWhisperTarget, codec: Codec, options?: VoiceOptions): void;
     sendVoice(data: Uint8Array, codec: Codec, options?: VoiceOptions): void;
-    sendWhisper(data: Uint8Array, targets: WhisperTargets, codec: Codec): void;
+    sendWhisper(data: Uint8Array, targets: WhisperTargets, codec: Codec, options?: VoiceOptions): void;
     get serverCapabilities(): ServerCapabilities;
     get session(): number;
     get status(): ClientStatus;
@@ -164,7 +163,12 @@ export interface CommandTrace {
 }
 
 // @public
-export function completeS3FileUpload(client: Client, info: S3FileUploadInfo, options?: S3FileOptions): Promise<void>;
+export function completeS3FileUpload(client: Client, info: S3FileUploadInfo, options?: CompleteS3UploadOptions): Promise<void>;
+
+// @public
+export interface CompleteS3UploadOptions extends S3FileOptions {
+    readonly etag?: string | undefined;
+}
 
 // @public
 export interface ConnectDoneInfo extends AttemptInfo {
@@ -224,13 +228,10 @@ export interface DatagramSocket {
 }
 
 // @public
-export function defaultShouldRetry(error: Error | undefined): boolean;
+export function defaultShouldRetry(error: Error): boolean;
 
 // @public
 export function deleteS3File(client: Client, channelID: ChannelID, paths: string | readonly string[], options?: S3FileOptions): Promise<void>;
-
-// @public
-export function deleteS3Icon(client: Client, id: IconID, options?: CommandOptions): Promise<void>;
 
 // @public
 export function dialFileTransfer(host: string, port: number, key: string, options?: FileTransferOptions): Promise<Duplex>;
@@ -277,7 +278,7 @@ export function downloadS3File(client: Client, channelID: ChannelID, path: strin
     readonly dest: Writable;
 }): Promise<void>;
 
-// @public (undocumented)
+// @public
 export function downloadS3File(client: Client, channelID: ChannelID, path: string, options?: DownloadS3FileOptions): Promise<Uint8Array>;
 
 // @public
@@ -596,9 +597,6 @@ export interface ReconnectStoppedInfo {
 }
 
 // @public
-export function removeAvatar(client: Client, options?: AvatarTransferOptions): Promise<boolean>;
-
-// @public
 export class RemovedError extends TeamspeakError {
     constructor(reason: number, reasonMessage: string, invokerName: string, banDurationMs?: number);
     readonly banDurationMs?: number | undefined;
@@ -611,6 +609,9 @@ export class RemovedError extends TeamspeakError {
 
 // @public
 export function removeS3Avatar(client: Client, options?: CommandOptions): Promise<void>;
+
+// @public
+export function removeS3Icon(client: Client, id: IconID, options?: CommandOptions): Promise<void>;
 
 // @public
 export function renameS3File(client: Client, channelID: ChannelID, oldPath: string, newPath: string, options?: S3FileOptions): Promise<void>;
@@ -751,11 +752,16 @@ export class S3UnsupportedError extends TeamspeakError {
 }
 
 // @public
+export interface S3UploadResult {
+    readonly etag?: string | undefined;
+}
+
+// @public
 export interface ServerCapabilities {
     readonly extensions: readonly string[];
     readonly family: ServerFamily;
     readonly hostMessage: string;
-    readonly hostMessageMode: HostMessageMode;
+    readonly hostMessageMode: number;
     readonly major: number;
     readonly serverID: ServerID;
     readonly serverUID: string;
@@ -773,7 +779,7 @@ export type ServerEvent = {
 }[ServerEventName];
 
 // @public
-export type ServerEventName = "textMessage" | "clientEnter" | "clientLeave" | "clientMoved" | "channelCreated" | "channelEdited" | "channelMoved" | "channelDeleted" | "channelDescriptionChanged" | "channelPasswordChanged" | "serverEdited" | "clientUpdated" | "clientServerGroupAdded" | "clientServerGroupRemoved" | "clientChannelGroupChanged" | "channelSubscribed" | "channelUnsubscribed" | "pluginCommand" | "clientChatComposing" | "clientChatClosed" | "poked" | "voiceData" | "notification";
+export type ServerEventName = "textMessage" | "clientEnter" | "clientLeave" | "clientMoved" | "channelCreated" | "channelEdited" | "channelMoved" | "channelDeleted" | "channelDescriptionChanged" | "channelPasswordChanged" | "serverEdited" | "clientUpdated" | "clientServerGroupAdded" | "clientServerGroupRemoved" | "clientChannelGroupChanged" | "channelSubscribed" | "channelUnsubscribed" | "pluginCommand" | "clientChatComposing" | "clientChatClosed" | "poked" | "notification";
 
 // @public
 export interface ServerView {
@@ -800,12 +806,10 @@ export interface ServerView {
 }
 
 // @public
-export interface SessionEndInfo {
-    readonly attempt: number;
+export interface SessionEndInfo extends AttemptInfo {
     readonly clientID: ClientID;
     readonly durationMs: number;
     readonly error: unknown;
-    readonly reconnect: boolean;
 }
 
 // @public
@@ -892,7 +896,7 @@ export function uploadS3Avatar(client: Client, data: Uint8Array, options?: S3Ava
 export function uploadS3File(client: Client, channelID: ChannelID, path: string, data: Uint8Array | Blob | Readable, options?: UploadS3FileOptions): Promise<void>;
 
 // @public
-export function uploadS3FileData(info: S3FileUploadInfo, data: Uint8Array | Blob | Readable, options?: S3TransferOptions): Promise<void>;
+export function uploadS3FileData(info: S3FileUploadInfo, data: Uint8Array | Blob | Readable, options?: S3TransferOptions): Promise<S3UploadResult>;
 
 // @public
 export interface UploadS3FileOptions extends S3FileOptions, S3TransferOptions {

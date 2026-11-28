@@ -3046,8 +3046,11 @@ export interface ReconnectOptions {
     readonly backoff?: {
         readonly [K in keyof BackoffPolicy]?: BackoffPolicy[K] | undefined;
     } | undefined;
-    readonly shouldRetry?: ((error: Error | undefined, attempt: number) => boolean) | undefined;
+    readonly shouldRetry?: ((error: Error, attempt: number) => boolean) | undefined;
 }
+
+// @public
+export function removeAvatar(client: CommandExecutor, options?: CommandOptions): Promise<boolean>;
 
 // @public
 export function removeClientFromServerGroup(client: CommandExecutor, sgid: ServerGroupID, cldbid: ClientDBID, options?: CommandOptions): Promise<void>;

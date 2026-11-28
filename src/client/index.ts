@@ -76,6 +76,7 @@ export type {
 // Tracing a connection attempt
 export { ConnectPhase } from "./trace.js";
 export type {
+  AttemptInfo,
   ClientTrace,
   ResolveStartInfo,
   ResolveDoneInfo,

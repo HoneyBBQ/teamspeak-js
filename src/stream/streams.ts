@@ -128,6 +128,9 @@ interface Watch {
  * const view = await streams.watch(info);
  * // hand view.offer to an RTCPeerConnection, send its answer with view.answer()
  * ```
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
  */
 export class Streams {
   readonly #client: StreamsClient;
@@ -193,7 +196,7 @@ export class Streams {
       }),
       client.on("disconnected", () => this.#reset("disconnected")),
     );
-    if (client.status === "connected") {
+    if (client.status === "connected" && client.view !== undefined) {
       for (const entry of client.view.clients.values()) {
         if (entry.isStreaming === true) this.#discover(entry.id);
       }
@@ -495,9 +498,9 @@ export class Streams {
   }
 
   /** Tell the server this client stops watching; a stream or connection already gone is no failure. */
-  async #leave(id: string, streamer: ClientID): Promise<void> {
+  async #leave(id: string, streamer: ClientID, options?: CommandOptions): Promise<void> {
     try {
-      await this.#send(joinRequest(id, streamer, "", true), id);
+      await this.#send(joinRequest(id, streamer, "", true), id, options);
     } catch (error) {
       if (error instanceof StreamEndedError || error instanceof NotConnectedError) return;
       throw error;
@@ -506,7 +509,7 @@ export class Streams {
 
   readonly #publishHost: PublishHost = {
     identity: (clientId) => {
-      const entry = this.#client.view.client(clientId);
+      const entry = this.#client.view?.client(clientId);
       if (entry !== undefined) {
         return { clientId, uid: entry.uid, nickname: entry.nickname };
       }
@@ -527,16 +530,16 @@ export class Streams {
       this.#denied.add(identity.uid);
       if (this.#denied.size > MAX_DENIED) this.#denied.delete(this.#denied.values().next().value!);
     },
-    send: (request, streamId) => this.#send(request, streamId),
-    stop: (streamId, reason) => this.#stop(streamId, reason),
+    send: (request, streamId, options) => this.#send(request, streamId, options),
+    stop: (streamId, reason, options) => this.#stop(streamId, reason, options),
     info: (streamId) => this.#infos.get(streamId),
     stopped: (streamId, reason) => this.#end(streamId, reason, "stopped"),
   };
 
   /** `stopstream`; a stream the server no longer knows is stopped already. */
-  async #stop(streamId: string, reason: number): Promise<void> {
+  async #stop(streamId: string, reason: number, options?: CommandOptions): Promise<void> {
     try {
-      await this.#client.send(stopRequest(streamId, reason));
+      await this.#client.send(stopRequest(streamId, reason), options);
     } catch (error) {
       if (error instanceof ServerError && error.code === ErrorCode.StreamNotFound) return;
       throw error;
@@ -695,8 +698,8 @@ export class Streams {
       return;
     }
     const view = new StreamViewImpl(id, watch.streamer, offer, {
-      sendJson: (json) => this.#send(signalRequest(id, watch.streamer, json), id),
-      leave: () => this.#leave(id, watch.streamer),
+      sendJson: (json, options) => this.#send(signalRequest(id, watch.streamer, json), id, options),
+      leave: (options) => this.#leave(id, watch.streamer, options),
       closed: (closing: PeerImpl) => {
         if (this.#watching.get(id)?.view === closing) this.#watching.delete(id);
         this.#closedViews.delete(id);

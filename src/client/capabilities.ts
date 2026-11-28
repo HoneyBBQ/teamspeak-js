@@ -62,11 +62,11 @@ export interface ServerCapabilities {
   /** The host message (`virtualserver_hostmessage`) the server wants shown on connecting. */
   readonly hostMessage: string;
   /**
-   * How the host message is to be shown (`virtualserver_hostmessage_mode`).
-   * A value the `HostMessageMode` table does not name is passed through as the
-   * server sent it.
+   * How the host message is to be shown (`virtualserver_hostmessage_mode`);
+   * compare against {@link HostMessageMode}. A value the table does not name is
+   * passed through as the server sent it.
    */
-  readonly hostMessageMode: HostMessageMode;
+  readonly hostMessageMode: number;
 }
 
 /**
@@ -115,7 +115,7 @@ function extensions(value: string | undefined): readonly string[] {
   return Object.freeze([...new Set(names)]);
 }
 
-function hostMessageMode(value: string | undefined): HostMessageMode {
+function hostMessageMode(value: string | undefined): number {
   const parsed = Number.parseInt(value ?? "", 10);
-  return (Number.isNaN(parsed) ? HostMessageMode.None : parsed) as HostMessageMode;
+  return Number.isNaN(parsed) ? HostMessageMode.None : parsed;
 }

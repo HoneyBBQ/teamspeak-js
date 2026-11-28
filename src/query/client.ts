@@ -292,6 +292,11 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
   /** The `onSent` of the commands in the line chain, by their signal and their line; it fires at the first write. */
   #sent = new WeakMap<object, { fire: (() => void) | undefined }>();
 
+  /**
+   * Create a ServerQuery client for the given options.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
+   */
   constructor(options: QueryClientOptions) {
     this.#options = normalizeQueryOptions(options);
     this.#logger = this.#options.logger ?? noopLogger;
@@ -313,7 +318,11 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
     );
   }
 
-  /** Where the client is in its connection's life. */
+  /**
+   * Where the client is in its connection's life.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
+   */
   get status(): ClientStatus {
     return this.#status;
   }
@@ -328,7 +337,11 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
     return this.#serverFamily;
   }
 
-  /** The `version` string the server answered with; "" before connecting. */
+  /**
+   * The `version` string the server answered with; "" before connecting.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
+   */
   get serverVersion(): string {
     return this.#version;
   }
@@ -373,6 +386,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * The notification categories this connection registered for: what `events`
    * asked for, and empty when the transport delivers no notifications or the
    * client is not connected.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   get eventCategories(): readonly QueryEventCategory[] {
     return this.status === ClientStatus.Connected && this.#notifications === true
@@ -399,6 +414,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    *
    * `connected` is delivered before this resolves, so a listener added after
    * `await client.connect()` has missed it — add the listeners first.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   async connect(options: { readonly signal?: AbortSignal | undefined } = {}): Promise<void> {
     return this.#connect(options, false);
@@ -559,6 +576,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * not hear it. Does nothing on a client that is not connected; called again
    * while an earlier call is still running, it waits for that one. An explicit
    * `disconnect()` never reconnects.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   async disconnect(): Promise<void> {
     // Recorded before anything else: a transport that closes during the
@@ -594,7 +613,11 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
     await this.#announceDisconnected(undefined, false);
   }
 
-  /** `await using client = …` disconnects when the scope ends. */
+  /**
+   * `await using client = …` disconnects when the scope ends.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
+   */
   [Symbol.asyncDispose](): Promise<void> {
     return this.disconnect();
   }
@@ -605,6 +628,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * Send a typed command. Passwords go as they are: ServerQuery takes the
    * password itself and hashes it server-side, where the voice protocol wants
    * the hash.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   send(
     request: CommandRequest,
@@ -618,6 +643,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * sent as given, so its values must already be escaped. It passes the
    * `lineMiddleware`, if any, and waits for its turn behind the commands sent
    * before it; `timeoutMs` counts from that turn.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   exec(line: string, options: CommandOptions = {}): Promise<Array<Record<string, string>>> {
     const run = this.#queue.then(() => this.#execNow(line, options));
@@ -636,6 +663,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * On TeamSpeak 3 a failed login gets the caller's IP address banned for 600
    * seconds, so a retry loop on a wrong password locks itself out of every
    * connection from that address.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   async login(name: string, password: string, options: CommandOptions = {}): Promise<void> {
     await this.exec(
@@ -659,6 +688,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * The client's own id and the roster it kept are cleared, as they belong to
    * the server that was left. `use` still selects a server afterwards, as a
    * client with no rights.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   async logout(options: CommandOptions = {}): Promise<void> {
     await this.exec("logout", options);
@@ -689,6 +720,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * A reconnect starts over from the options the client was made with: it logs
    * in, selects `server` and registers `events` again, and does not repeat a
    * `use` made by hand.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   async use(
     server: { readonly id: ServerID | number } | { readonly port: number },
@@ -746,6 +779,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * Once the server has accepted it, the client lists the server's clients
    * again, as `connect()` does, so the events it fills from the roster are
    * filled. With no server selected the server refuses it (1024).
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   async registerNotifications(
     event: QueryEventCategory,
@@ -779,6 +814,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * WebQuery transport there is nothing registered and the server refuses it.
    * {@link QueryClient.eventCategories} keeps listing what `events` asked for,
    * and a reconnect registers those again.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   async unregisterNotifications(
     event?: QueryEventCategory,
@@ -813,6 +850,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * a `TypeError` for one rather than accepting a listener that would never
    * run. `connected` and `disconnected` are still accepted: they come from the
    * client, not the server.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   on<K extends keyof QueryEventMap>(event: K, listener: Listener<QueryEventMap, K>): Unsubscribe {
     if (this.#notifications === false && SERVER_EVENTS.has(event)) {
@@ -840,7 +879,11 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
     return Object.assign(unsubscribe, { [Symbol.dispose]: unsubscribe });
   }
 
-  /** Listen for the next occurrence of an event only. */
+  /**
+   * Listen for the next occurrence of an event only.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
+   */
   once<K extends keyof QueryEventMap>(event: K, listener: Listener<QueryEventMap, K>): Unsubscribe {
     const unsubscribe = this.on(event, ((payload: QueryEventMap[K]) => {
       unsubscribe();
@@ -866,6 +909,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * `signal` aborts, listening stops at once, whatever is buffered is
    * discarded, and the pending and every later `next()` reject with the
    * signal's reason.
+   *
+   * @experimental Part of the entry, which may change in a minor release.
    */
   events<K extends keyof QueryEventMap>(
     event: K,
