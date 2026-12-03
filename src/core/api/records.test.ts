@@ -31,20 +31,12 @@ type Agrees<A, B> = [
   ? true
   : never;
 
-const updateNamesAreRead: Missing<ClientUpdateOptions, ClientChanges> = true;
-const editNamesAreRead: Missing<ClientEditOptions, ClientChanges> = true;
-const settingNamesAreRead: Missing<Omit<ChannelSettings, "password">, ChannelChanges> = true;
-const updateTypesAgree: Agrees<ClientUpdateOptions, ClientChanges> = true;
-const editTypesAgree: Agrees<ClientEditOptions, ClientChanges> = true;
-const settingTypesAgree: Agrees<Omit<ChannelSettings, "password">, ChannelChanges> = true;
-void [
-  updateNamesAreRead,
-  editNamesAreRead,
-  settingNamesAreRead,
-  updateTypesAgree,
-  editTypesAgree,
-  settingTypesAgree,
-];
+const _updateNamesAreRead: Missing<ClientUpdateOptions, ClientChanges> = true;
+const _editNamesAreRead: Missing<ClientEditOptions, ClientChanges> = true;
+const _settingNamesAreRead: Missing<Omit<ChannelSettings, "password">, ChannelChanges> = true;
+const _updateTypesAgree: Agrees<ClientUpdateOptions, ClientChanges> = true;
+const _editTypesAgree: Agrees<ClientEditOptions, ClientChanges> = true;
+const _settingTypesAgree: Agrees<Omit<ChannelSettings, "password">, ChannelChanges> = true;
 
 // ---- Name parity, on the wire --------------------------------------------------
 
@@ -477,7 +469,7 @@ describe("channel changes", () => {
 });
 
 // A record built by hand, as a test or a fake would, needs only what every source carries.
-const handBuilt: ClientEntry = {
+const _handBuilt: ClientEntry = {
   id: 1 as never,
   nickname: "",
   uid: "" as never,
@@ -485,4 +477,3 @@ const handBuilt: ClientEntry = {
   type: 0,
   databaseID: 0n as never,
 };
-void handBuilt;

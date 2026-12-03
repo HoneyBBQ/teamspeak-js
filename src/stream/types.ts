@@ -323,14 +323,12 @@ export type PeerEventName = (typeof PeerEventName)[keyof typeof PeerEventName];
 
 // Each direction fails to compile when `PeerEvents` and `PeerEventName`
 // drift: an event without a name, and a name that is not an event.
-const peerEventNameCoverEvents: [Exclude<keyof PeerEvents, PeerEventName>] extends [never]
+const _peerEventNameCoverEvents: [Exclude<keyof PeerEvents, PeerEventName>] extends [never]
   ? true
   : never = true;
-const peerEventNameNamesAreEvents: [Exclude<PeerEventName, keyof PeerEvents>] extends [never]
+const _peerEventNameNamesAreEvents: [Exclude<PeerEventName, keyof PeerEvents>] extends [never]
   ? true
   : never = true;
-void peerEventNameCoverEvents;
-void peerEventNameNamesAreEvents;
 
 /**
  * One end of a stream's signalling with one other client. SDP and ICE are
@@ -528,18 +526,16 @@ export type JoinRequestEventName = (typeof JoinRequestEventName)[keyof typeof Jo
 
 // Each direction fails to compile when `JoinRequestEvents` and `JoinRequestEventName`
 // drift: an event without a name, and a name that is not an event.
-const joinRequestEventNameCoverEvents: [
+const _joinRequestEventNameCoverEvents: [
   Exclude<keyof JoinRequestEvents, JoinRequestEventName>,
 ] extends [never]
   ? true
   : never = true;
-const joinRequestEventNameNamesAreEvents: [
+const _joinRequestEventNameNamesAreEvents: [
   Exclude<JoinRequestEventName, keyof JoinRequestEvents>,
 ] extends [never]
   ? true
   : never = true;
-void joinRequestEventNameCoverEvents;
-void joinRequestEventNameNamesAreEvents;
 
 /**
  * Options for {@link JoinRequest.accept}.
@@ -709,18 +705,16 @@ export type PublishedStreamEventName =
 
 // Each direction fails to compile when `PublishedStreamEvents` and `PublishedStreamEventName`
 // drift: an event without a name, and a name that is not an event.
-const publishedStreamEventNameCoverEvents: [
+const _publishedStreamEventNameCoverEvents: [
   Exclude<keyof PublishedStreamEvents, PublishedStreamEventName>,
 ] extends [never]
   ? true
   : never = true;
-const publishedStreamEventNameNamesAreEvents: [
+const _publishedStreamEventNameNamesAreEvents: [
   Exclude<PublishedStreamEventName, keyof PublishedStreamEvents>,
 ] extends [never]
   ? true
   : never = true;
-void publishedStreamEventNameCoverEvents;
-void publishedStreamEventNameNamesAreEvents;
 
 /**
  * A stream this client publishes.
@@ -967,15 +961,13 @@ export type StreamsEventName = (typeof StreamsEventName)[keyof typeof StreamsEve
 
 // Each direction fails to compile when `StreamsEventMap` and `StreamsEventName`
 // drift: an event without a name, and a name that is not an event.
-const streamsEventNameCoverEvents: [Exclude<keyof StreamsEventMap, StreamsEventName>] extends [
+const _streamsEventNameCoverEvents: [Exclude<keyof StreamsEventMap, StreamsEventName>] extends [
   never,
 ]
   ? true
   : never = true;
-const streamsEventNameNamesAreEvents: [Exclude<StreamsEventName, keyof StreamsEventMap>] extends [
+const _streamsEventNameNamesAreEvents: [Exclude<StreamsEventName, keyof StreamsEventMap>] extends [
   never,
 ]
   ? true
   : never = true;
-void streamsEventNameCoverEvents;
-void streamsEventNameNamesAreEvents;
