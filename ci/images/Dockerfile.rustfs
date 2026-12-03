@@ -1,4 +1,4 @@
 # The S3-compatible storage the live S3 file transfer tests keep their files
 # in, behind the TeamSpeak 6 server that scripts/s3-lab.sh starts. Dependabot
 # reads this file and moves the tag and digest together.
-FROM rustfs/rustfs:1.0.6@sha256:ee717072290bec9b11abfc0365f8310b00df1cd9b3639943edae47bdef05044a
+FROM rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
