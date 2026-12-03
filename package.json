@@ -116,7 +116,7 @@
     "@changesets/changelog-github": "^2.0.0",
     "@changesets/cli": "^3.0.3",
     "@honeybbq/teamspeak": "link:.",
-    "@microsoft/api-extractor": "7.60.1",
+    "@microsoft/api-extractor": "7.60.2",
     "@types/node": "^26.6.10",
     "@types/ssh2": "^1.15.6",
     "@vitest/coverage-v8": "5.1.2",
@@ -132,7 +132,7 @@
     "typescript-api": "npm:typescript@^6.0.3",
     "vite": "^8.3.8",
     "vitest": "^5.1.2",
-    "werift": "^0.28.0"
+    "werift": "^0.29.1"
   },
   "peerDependencies": {
     "ssh2": "^1.17.0"

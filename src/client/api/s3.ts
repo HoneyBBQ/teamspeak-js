@@ -311,9 +311,9 @@ export async function completeS3FileUpload(
   options: CompleteS3UploadOptions = {},
 ): Promise<void> {
   assertS3(client);
-  void options.etag;
-  // The server reads the channel and nothing else: measured on TeamSpeak 6
-  // 6.0.0-beta13.1, it lists the channel again whatever else the command says.
+  // `options.etag` is accepted for forward compatibility: the server reads the
+  // channel and nothing else (measured on TeamSpeak 6 6.0.0-beta13.1, it lists
+  // the channel again whatever else the command says).
   const rows = await client.send(
     {
       command: "s3ft_upload_done_notification",

@@ -136,14 +136,12 @@ export type QueryEventName = (typeof QueryEventName)[keyof typeof QueryEventName
 
 // Each direction fails to compile when `QueryEventMap` and `QueryEventName`
 // drift: an event without a name, and a name that is not an event.
-const eventNamesCoverEventMap: [Exclude<keyof QueryEventMap, QueryEventName>] extends [never]
+const _eventNamesCoverEventMap: [Exclude<keyof QueryEventMap, QueryEventName>] extends [never]
   ? true
   : never = true;
-const eventMapCoversEventNames: [Exclude<QueryEventName, keyof QueryEventMap>] extends [never]
+const _eventMapCoversEventNames: [Exclude<QueryEventName, keyof QueryEventMap>] extends [never]
   ? true
   : never = true;
-void eventNamesCoverEventMap;
-void eventMapCoversEventNames;
 
 /** How long a command waits for its answer unless told otherwise. */
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;

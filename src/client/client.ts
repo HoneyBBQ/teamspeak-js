@@ -1313,7 +1313,7 @@ export class Client implements CommandExecutor, AsyncDisposable {
     options?: VoiceOptions,
   ): void {
     // Reserved: VoiceOptions has no fields to read yet.
-    void options;
+    const _options = options;
     if (!this.#canSend(false)) throw new NotConnectedError();
     this.#handler.sendWhisperPacket(data, [...(targets.clients ?? [])], codec, [
       ...(targets.channels ?? []),
@@ -1335,7 +1335,7 @@ export class Client implements CommandExecutor, AsyncDisposable {
     options?: VoiceOptions,
   ): void {
     // Reserved: VoiceOptions has no fields to read yet.
-    void options;
+    const _options = options;
     if (!this.#canSend(false)) throw new NotConnectedError();
     const id = "group" in target ? target.group : 0n;
     this.#handler.sendGroupWhisperPacket(data, target.type, target.scope, id, codec);
@@ -1366,7 +1366,7 @@ export class Client implements CommandExecutor, AsyncDisposable {
    */
   sendVoice(data: Uint8Array, codec: Codec, options?: VoiceOptions): void {
     // Reserved: VoiceOptions has no fields to read yet.
-    void options;
+    const _options = options;
     if (!this.#canSend(false)) throw new NotConnectedError();
     this.#handler.sendVoicePacket(data, codec);
   }

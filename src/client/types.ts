@@ -295,13 +295,12 @@ export type EventName = (typeof EventName)[keyof typeof EventName];
 
 // Each direction fails to compile when `EventMap` and `EventName` drift: an
 // event without a name, and a name that is not an event.
-const eventNamesCoverEventMap: [Exclude<keyof EventMap, EventName>] extends [never] ? true : never =
-  true;
-const eventMapCoversEventNames: [Exclude<EventName, keyof EventMap>] extends [never]
+const _eventNamesCoverEventMap: [Exclude<keyof EventMap, EventName>] extends [never]
   ? true
   : never = true;
-void eventNamesCoverEventMap;
-void eventMapCoversEventNames;
+const _eventMapCoversEventNames: [Exclude<EventName, keyof EventMap>] extends [never]
+  ? true
+  : never = true;
 
 /**
  * The events that come from the server, and so pass through event middleware.
