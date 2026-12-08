@@ -21,25 +21,17 @@ import {
   PropertyName,
   createChannel,
   createChannelGroup,
-  createDirectory,
   createServerGroup,
   deleteChannelGroup,
-  deleteFile,
   deleteServerGroup,
   getServerInfo,
-  initFileUpload,
-  listActiveTransfers,
   listChannelGroups,
   listClientPermissions,
-  listFiles,
   listServerGroups,
-  removeIcon,
-  renameFile,
   setChannelGroupIcon,
   setClientIcon,
   setServerGroupIcon,
   setServerIcon,
-  stopFileTransfer,
   iconIDOf,
   type ChannelGroupID,
   type ChannelID,
@@ -47,8 +39,19 @@ import {
   type IconID,
   type ServerGroupID,
 } from "@honeybbq/teamspeak";
+import {
+  createDirectory,
+  deleteFile,
+  initFileUpload,
+  listActiveTransfers,
+  listFiles,
+  removeIcon,
+  renameFile,
+  stopFileTransfer,
+  uploadFileData,
+  uploadIcon,
+} from "@honeybbq/teamspeak/file/classic";
 import type { Client } from "../client/client.js";
-import { uploadIcon } from "../client/api/avatars.js";
 import type { QueryClient } from "./client.js";
 import {
   KINDS,
@@ -106,7 +109,7 @@ describe.skipIf(SKIP)("Integration — file area and icons", () => {
     sent: number,
   ): Promise<{ closed: Promise<boolean>; release: () => void }> {
     const info = await initFileUpload(owner, cid, name, BigInt(size), { overwrite: true });
-    const socket = connect({ host: owner.host, port: info.port });
+    const socket = connect({ host: owner.remoteHost!, port: info.port });
     await new Promise<void>((resolve, reject) => {
       socket.once("connect", resolve);
       socket.once("error", reject);
@@ -150,7 +153,7 @@ describe.skipIf(SKIP)("Integration — file area and icons", () => {
 
         // A file, renamed within the channel and then into another.
         const upload = await initFileUpload(owner, cid, "/before.txt", 5n, { overwrite: true });
-        await owner.uploadFileData(owner.host, upload, Readable.from([Buffer.from("hello")]));
+        await uploadFileData(owner.remoteHost!, upload, Readable.from([Buffer.from("hello")]));
         await renameFile(admin(), cid, "/before.txt", "/after.txt");
         expect((await listFiles(admin(), cid, "/")).map((f) => f.name)).toContain("after.txt");
 

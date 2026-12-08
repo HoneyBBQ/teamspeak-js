@@ -3,8 +3,7 @@ import { StreamTransport } from "./stream.js";
 import type { QueryStream } from "./stream.js";
 import { combineSignals, normalizeRemoteHost } from "./transport.js";
 import type { QueryTransportDescriptor } from "./transport.js";
-// Wave 3: switch to "#tcp-connect"
-import { defaultTcpConnect } from "./node-tcp-connect.js";
+import { defaultTcpConnect } from "#tcp-connect";
 
 /**
  * Opens the byte stream a raw ServerQuery connection runs over.

@@ -11,7 +11,7 @@
 
 import { pathToFileURL } from "node:url";
 import type { LineMiddleware } from "@honeybbq/teamspeak";
-import { QueryClient } from "@honeybbq/teamspeak/query";
+import { QueryClient, tcpQuery } from "@honeybbq/teamspeak/query";
 
 /**
  * `version` once no command has gone out for `idleMs`. A session that sent one
@@ -48,11 +48,10 @@ async function main(): Promise<void> {
   const held: { query?: QueryClient } = {};
   const idle = keepAlive(() => held.query!);
   const query = new QueryClient({
-    transport: {
-      kind: "tcp",
+    transport: tcpQuery({
       host: process.env["QUERY_HOST"] ?? "127.0.0.1",
       login: { name: "serveradmin", password: process.env["QUERY_PASSWORD"] ?? "" },
-    },
+    }),
     server: { id: 1 },
     lineMiddleware: [idle.middleware],
   });

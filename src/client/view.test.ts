@@ -132,9 +132,11 @@ describe.each(["ts3", "ts6"] as const)("the view from a %s welcome", (family) =>
     expect(client.view.channels.size).toBe(0);
     expect(client.view.self).toBeUndefined();
     expect(client.view.children()).toEqual([]);
-    expect(client.view.serverName).toBe("");
-    expect(client.view.serverIconID).toBeUndefined();
-    expect(client.view.serverBannerImageURL).toBeUndefined();
+    expect(client.view.server.name).toBe("");
+    expect(client.view.server.iconID).toBeUndefined();
+    expect(client.view.server.bannerImageURL).toBeUndefined();
+    expect(client.view.server.maxClients).toBeUndefined();
+    expect(client.view.server.raw).toEqual({});
 
     const { connecting } = await open(client, sockets);
     expect(client.view.status).toBe("loading");
@@ -937,8 +939,15 @@ describe.each(["ts3", "ts6"] as const)("the groups and server of a %s view", (fa
     const answer = await asked;
     expect(answer).toEqual(vars);
     expect(answer).toHaveProperty("virtualserver_uptime");
-    expect(client.view.server).not.toHaveProperty("virtualserver_uptime");
-    expect(client.view.server["virtualserver_maxclients"]).toBe(vars["virtualserver_maxclients"]);
+    expect(client.view.server.raw).not.toHaveProperty("virtualserver_uptime");
+    expect(client.view.server.raw["virtualserver_maxclients"]).toBe(
+      vars["virtualserver_maxclients"],
+    );
+    expect(client.view.server.maxClients).toBe(Number(vars["virtualserver_maxclients"]));
+    expect(client.view.server.reservedSlots).toBe(Number(vars["virtualserver_reserved_slots"]));
+    expect(client.view.server.defaultChannelAdminGroup).toBe(
+      BigInt(vars["virtualserver_default_channel_admin_group"]!),
+    );
     await client.disconnect({ signal: AbortSignal.timeout(1) });
   });
 
@@ -952,7 +961,8 @@ describe.each(["ts3", "ts6"] as const)("the groups and server of a %s view", (fa
     expect(viewChanged.at(-1)).toBe(client.view.revision);
     expect(client.view.groupsLoaded).toBe(true);
     expect(client.view.serverGroups.size).toBe(8);
-    expect(client.view.server["virtualserver_name"]).toBe(init["virtualserver_name"]);
+    expect(client.view.server.name).toBe(init["virtualserver_name"]);
+    expect(client.view.server.raw["virtualserver_name"]).toBe(init["virtualserver_name"]);
     const stale = client.view.revision;
     send(client, socket, groups.serverGroupsBig);
     expect(client.view.serverGroups.size).toBe(8);
@@ -965,17 +975,39 @@ describe.each(["ts3", "ts6"] as const)("the groups and server of a %s view", (fa
     expect(client.view.groupsLoaded).toBe(false);
     expect(client.view.serverGroups.size).toBe(0);
     expect(client.view.channelGroups.size).toBe(0);
-    expect(client.view.server).toEqual({});
+    expect(client.view.server.raw).toEqual({});
+    expect(client.view.server.name).toBe("");
+    expect(client.view.server.maxClients).toBeUndefined();
     await client.disconnect({ signal: AbortSignal.timeout(1) }).catch(() => {});
   });
 
   it("seeds the server from initserver with its virtualserver_ keys only", async () => {
     const { client } = await started();
-    expect(client.view.server).toEqual(init);
-    expect(Object.keys(client.view.server).every((key) => key.startsWith("virtualserver_"))).toBe(
-      true,
-    );
-    expect(JSON.stringify(client.view.server)).not.toContain("secret");
+    expect(client.view.server.raw).toEqual(init);
+    expect(Object.isFrozen(client.view.server)).toBe(true);
+    expect(Object.isFrozen(client.view.server.raw)).toBe(true);
+    expect(
+      Object.keys(client.view.server.raw).every((key) => key.startsWith("virtualserver_")),
+    ).toBe(true);
+    expect(JSON.stringify(client.view.server.raw)).not.toContain("secret");
+    expect(client.view.server.name).toBe(init["virtualserver_name"]);
+    expect(client.view.server.phoneticName).toBe("");
+    expect(client.view.server.welcomeMessage).toBe(init["virtualserver_welcomemessage"]);
+    expect(client.view.server.maxClients).toBe(32);
+    expect(client.view.server.reservedSlots).toBeUndefined();
+    expect(client.view.server.codecEncryptionMode).toBe(0);
+    expect(client.view.server.hostMessage).toBe("");
+    expect(client.view.server.hostMessageMode).toBe(0);
+    expect(client.view.server.bannerMode).toBe(0);
+    expect(client.view.server.bannerIntervalMs).toBe(0);
+    expect(client.view.server.bannerURL).toBeUndefined();
+    expect(client.view.server.bannerImageURL).toBeUndefined();
+    expect(client.view.server.hostButtonTooltip).toBe("");
+    expect(client.view.server.hostButtonURL).toBeUndefined();
+    expect(client.view.server.hostButtonImageURL).toBeUndefined();
+    expect(client.view.server.defaultServerGroup).toBe(8n);
+    expect(client.view.server.defaultChannelGroup).toBe(8n);
+    expect(client.view.server.defaultChannelAdminGroup).toBeUndefined();
     await client.disconnect({ signal: AbortSignal.timeout(1) });
   });
 
@@ -996,9 +1028,11 @@ describe.each(["ts3", "ts6"] as const)("the groups and server of a %s view", (fa
       "notifyserveredited invokerid=5 invokername=admin invokeruid=x virtualserver_name=Renamed",
     );
     await settle();
-    expect(view.server["virtualserver_name"]).toBe("Renamed");
+    expect(view.server.name).toBe("Renamed");
+    expect(view.server.raw["virtualserver_name"]).toBe("Renamed");
     expect(view.server).not.toBe(before.server);
-    expect(before.server["virtualserver_name"]).toBe(init["virtualserver_name"]);
+    expect(before.server.name).toBe(init["virtualserver_name"]);
+    expect(before.server.raw["virtualserver_name"]).toBe(init["virtualserver_name"]);
     expect(view.revision).toBe(before.revision + 1);
     expect(viewChanged.at(-1)).toBe(view.revision);
 
@@ -1011,37 +1045,71 @@ describe.each(["ts3", "ts6"] as const)("the groups and server of a %s view", (fa
   });
 
   // After EchoSixHIYA/teamspeak-js (0979775, 956d29c, by illusia).
-  it("reads the server's name, icon and banner from the server, and follows edits", async () => {
+  it("reads typed ViewServer fields from initserver and edits, and preserves unknown keys in raw", async () => {
     const { client, socket } = await started();
     const view = client.view;
-    expect(view.serverName).toBe(init["virtualserver_name"]);
+    expect(view.server.name).toBe(init["virtualserver_name"]);
     // The recorded server has no icon ("0") and no banner ("").
-    expect(view.serverIconID).toBeUndefined();
-    expect(view.serverBannerImageURL).toBeUndefined();
+    expect(view.server.iconID).toBeUndefined();
+    expect(view.server.bannerImageURL).toBeUndefined();
     const before = client.serverCapabilities;
 
     send(
       client,
       socket,
       "notifyserveredited invokerid=5 invokername=admin invokeruid=x virtualserver_name=Renamed" +
+        " virtualserver_name_phonetic=Ree\\snamed" +
         " virtualserver_icon_id=-1528016466" +
-        " virtualserver_hostbanner_gfx_url=\\shttps:\\/\\/example.com\\/banner.png\\s",
+        " virtualserver_hostbanner_url=https:\\/\\/example.com" +
+        " virtualserver_hostbanner_gfx_url=\\shttps:\\/\\/example.com\\/banner.png\\s" +
+        " virtualserver_hostbanner_mode=2" +
+        " virtualserver_hostbanner_gfx_interval=60" +
+        " virtualserver_welcomemessage=Hi\\sthere" +
+        " virtualserver_maxclients=64" +
+        " virtualserver_reserved_slots=4" +
+        " virtualserver_codec_encryption_mode=2" +
+        " virtualserver_hostmessage=Read\\srules" +
+        " virtualserver_hostmessage_mode=1" +
+        " virtualserver_hostbutton_tooltip=Website" +
+        " virtualserver_hostbutton_url=https:\\/\\/example.com\\/btn" +
+        " virtualserver_hostbutton_gfx_url=https:\\/\\/example.com\\/btn.png" +
+        " virtualserver_default_server_group=11" +
+        " virtualserver_default_channel_group=12" +
+        " virtualserver_default_channel_admin_group=13" +
+        " virtualserver_future_unknown=hello",
     );
     await settle();
-    expect(view.serverName).toBe("Renamed");
+    expect(view.server.name).toBe("Renamed");
+    expect(view.server.phoneticName).toBe("Ree named");
     // The server sends the CRC32 as a signed 32-bit number; the icon file is
     // named by the unsigned one.
-    expect(view.serverIconID).toBe(2766950830);
-    expect(view.serverBannerImageURL).toBe("https://example.com/banner.png");
+    expect(view.server.iconID).toBe(2766950830);
+    expect(view.server.bannerURL).toBe("https://example.com");
+    expect(view.server.bannerImageURL).toBe("https://example.com/banner.png");
+    expect(view.server.bannerMode).toBe(2);
+    expect(view.server.bannerIntervalMs).toBe(60_000);
+    expect(view.server.welcomeMessage).toBe("Hi there");
+    expect(view.server.maxClients).toBe(64);
+    expect(view.server.reservedSlots).toBe(4);
+    expect(view.server.codecEncryptionMode).toBe(2);
+    expect(view.server.hostMessage).toBe("Read rules");
+    expect(view.server.hostMessageMode).toBe(1);
+    expect(view.server.hostButtonTooltip).toBe("Website");
+    expect(view.server.hostButtonURL).toBe("https://example.com/btn");
+    expect(view.server.hostButtonImageURL).toBe("https://example.com/btn.png");
+    expect(view.server.defaultServerGroup).toBe(11n);
+    expect(view.server.defaultChannelGroup).toBe(12n);
+    expect(view.server.defaultChannelAdminGroup).toBe(13n);
+    expect(view.server.raw["virtualserver_future_unknown"]).toBe("hello");
     // The handshake's record holds what lasts the connection, not these.
     expect(client.serverCapabilities).toBe(before);
 
     send(client, socket, "notifyserveredited virtualserver_icon_id=2766950830");
     await settle();
-    expect(view.serverIconID).toBe(2766950830);
+    expect(view.server.iconID).toBe(2766950830);
     send(client, socket, "notifyserveredited virtualserver_icon_id=x");
     await settle();
-    expect(view.serverIconID).toBeUndefined();
+    expect(view.server.iconID).toBeUndefined();
     await client.disconnect({ signal: AbortSignal.timeout(1) });
   });
 
@@ -1070,13 +1138,16 @@ describe.each(["ts3", "ts6"] as const)("the groups and server of a %s view", (fa
     // The recording carries all 15, and none is held.
     for (const name of counters) {
       expect(vars).toHaveProperty(`virtualserver_${name}`);
-      expect(view.server).not.toHaveProperty(`virtualserver_${name}`);
+      expect(view.server.raw).not.toHaveProperty(`virtualserver_${name}`);
     }
-    expect(view.server["virtualserver_port"]).toBe(vars["virtualserver_port"]);
-    expect(view.server["virtualserver_future_key"]).toBe("7");
+    expect(view.server.raw["virtualserver_port"]).toBe(vars["virtualserver_port"]);
+    expect(view.server.raw["virtualserver_future_key"]).toBe("7");
     // Init-only keys survive the merge.
-    expect(view.server["virtualserver_platform"]).toBe(init["virtualserver_platform"]);
-    expect(view.server["virtualserver_maxclients"]).toBe(vars["virtualserver_maxclients"]);
+    expect(view.server.raw["virtualserver_platform"]).toBe(init["virtualserver_platform"]);
+    expect(view.server.raw["virtualserver_maxclients"]).toBe(vars["virtualserver_maxclients"]);
+    expect(view.server.maxClients).toBe(Number(vars["virtualserver_maxclients"]));
+    expect(view.server.reservedSlots).toBe(Number(vars["virtualserver_reserved_slots"]));
+    expect(view.server.defaultChannelAdminGroup).toBe(5n);
     await client.disconnect({ signal: AbortSignal.timeout(1) });
   });
 

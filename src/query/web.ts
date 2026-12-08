@@ -3,8 +3,7 @@ import { buildCommandOrdered, parseCommand, splitCommandRows } from "../core/int
 import { GuestAccessError } from "./errors.js";
 import { trimTrailingSlashes } from "./trim.js";
 import type { QueryTransport, QueryTransportDescriptor, QueryTransportStats } from "./transport.js";
-// Wave 3: switch to "#web-fetch"
-import { defaultWebFetch } from "./node-web-fetch.js";
+import { defaultWebFetch } from "#web-fetch";
 
 const utf8Encoder = new TextEncoder();
 

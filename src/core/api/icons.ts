@@ -4,10 +4,10 @@
  *
  * An icon's file name is `icon_<id>`. Over classic file transfer it is
  * uploaded, downloaded and deleted in channel 0 as `/icon_<id>`, which the
- * server maps into channel 0's `icons` directory (`uploadIcon` in
- * `@honeybbq/teamspeak/client` sends it); over TeamSpeak 6 S3 file transfer it
- * is addressed directly at `/icons/icon_<id>` (`s3IconPath` and `uploadS3Icon`
- * in `@honeybbq/teamspeak/client`). Nothing references it until an id is set,
+ * server maps into channel 0's `icons` directory (`uploadIcon` and `removeIcon`
+ * in `@honeybbq/teamspeak/file/classic`); over TeamSpeak 6 S3 file transfer it
+ * is addressed directly at `/icons/icon_<id>` (`s3IconPath`, `uploadS3Icon`,
+ * and `removeS3Icon` in `@honeybbq/teamspeak/file/s3`). Nothing references it until an id is set,
  * and the id is not a property of `channeledit` or `channelcreate`: both
  * servers answer 1538 to `channel_icon_id`, with the file present or not. A
  * channel, a group or a client takes its icon from the `i_icon_id` permission,
@@ -17,7 +17,6 @@
  * with no file is accepted, and the icon is then missing.
  */
 
-import { exec } from "./command.js";
 import { addChannelPermission, deleteChannelPermission } from "./channels.js";
 import { addChannelGroupPermission, deleteChannelGroupPermission } from "./groups.js";
 import { addClientPermission, deleteClientPermission } from "./clients.js";
@@ -73,32 +72,10 @@ export function iconIDOf(data: Uint8Array): IconID {
  * `ftdeletefile`) address channel 0 with `/<iconFileName(id)>` (which the
  * server maps into `icons/`); TeamSpeak 6 S3 file transfer addresses the
  * storage object directly at `/icons/<iconFileName(id)>` (see `s3IconPath` in
- * `@honeybbq/teamspeak/client`).
+ * `@honeybbq/teamspeak/file/s3`).
  */
 export function iconFileName(id: IconID): string {
   return `icon_${String(id)}`;
-}
-
-/**
- * Delete an icon's file (`ftdeletefile cid=0 name=/icon_<id>`). Needs
- * `b_icon_manage`. A channel, group or client that still names the icon keeps
- * naming it.
- */
-export async function removeIcon(
-  client: CommandExecutor,
-  id: IconID,
-  options?: CommandOptions,
-): Promise<void> {
-  await exec(
-    client,
-    "ftdeletefile",
-    [
-      ["cid", 0],
-      ["cpw", ""],
-      ["name", `/${iconFileName(id)}`],
-    ],
-    options,
-  );
 }
 
 /** The permission value for an icon: the id as the signed 32-bit number the server stores. */

@@ -56,8 +56,8 @@ import {
   verifyChannelPassword,
   verifyServerPassword,
 } from "./api/voice.js";
-import { QueryClient } from "../query/client.js";
-import type { QueryClientOptions } from "../query/options.js";
+import { QueryClient, tcpQuery, webQuery } from "@honeybbq/teamspeak/query";
+import type { QueryClientOptions } from "@honeybbq/teamspeak/query";
 
 const ADDR = process.env["TEAMSPEAK_ADDR"];
 const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
@@ -73,24 +73,22 @@ const RUN = Date.now().toString(36).slice(-5);
 function adminOptions(): QueryClientOptions {
   if (QUERY_KIND === "web") {
     return {
-      transport: {
-        kind: "web",
+      transport: webQuery({
         url: process.env["TEAMSPEAK_QUERY_URL"] ?? "",
         apiKey: process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "",
-      },
+      }),
       server: { id: 1 },
     };
   }
   return {
-    transport: {
-      kind: "tcp",
+    transport: tcpQuery({
       host: process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1",
       port: Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011"),
       login: {
         name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
         password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
       },
-    },
+    }),
     server: { id: 1 },
     nickname: `ts-js-vf-admin-${RUN}`,
   };

@@ -208,8 +208,6 @@ export const CommandName = {
   InstanceEdit: "instanceedit",
   /** `instanceinfo`: Displays the server instance configuration including database revision number, the file transfer port, default group IDs, etc. */
   InstanceInfo: "instanceinfo",
-  /** `joinstreamrequest`: Asks the owner of a stream to let this client watch it, or, with `is_remove=1`, says it stops watching. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  JoinStreamRequest: "joinstreamrequest",
   /** `licensesignmessage`: Signs the message with the private key of your license. TeamSpeak 6 only. */
   LicenseSignMessage: "licensesignmessage",
   /** `logadd`: Writes a custom entry into the server's log. */
@@ -260,24 +258,6 @@ export const CommandName = {
   QueryLoginList: "queryloginlist",
   /** `quit`: Closes the ServerQuery connection to the server instance. */
   Quit: "quit",
-  /** `requeststreaminfo`: Asks for the streams a client has running, each answered with a `notifystreaminfo`. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  RequestStreamInfo: "requeststreaminfo",
-  /** `respondjoinstreamrequest`: The stream owner's answer to a join request: accepts with the SDP offer, or denies. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  RespondJoinStreamRequest: "respondjoinstreamrequest",
-  /** `s3ft_deletefile`: Deletes one file from a channel's S3 file area, answered by `notify_s3ft_delete`. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  S3FTDeleteFile: "s3ft_deletefile",
-  /** `s3ft_deletefiles`: Deletes several files from channels' S3 file areas, one row per file with its own `chid`, answered by `notify_s3ft_delete`. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  S3FTDeleteFiles: "s3ft_deletefiles",
-  /** `s3ft_getpresignedurl`: Asks for presigned URLs to upload (`PUT`) or download (`GET`) files in a channel's S3 file area, answered by `notify_presigned_urls`. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  S3FTGetPresignedURL: "s3ft_getpresignedurl",
-  /** `s3ft_list_files`: Lists the files in a channel's S3 file area, answered by `notify_s3ft_file_list`. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  S3FTListFiles: "s3ft_list_files",
-  /** `s3ft_renamefile`: Renames one file in a channel's S3 file area (`key_old` to `key_new`), answered by `notify_s3ft_rename`; TeamSpeak 6 6.0.0-beta13.1 copies the file with a request a storage that checks signatures refuses. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  S3FTRenameFile: "s3ft_renamefile",
-  /** `s3ft_renamefiles`: Renames several files, one row per file with its own `chid`, answered by one `notify_s3ft_rename`. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  S3FTRenameFiles: "s3ft_renamefiles",
-  /** `s3ft_upload_done_notification`: Tells the server an upload to a channel's S3 file area is done, so it reads the channel's file list from the storage again; answered by `notify_s3ft_upload_done`. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  S3FTUploadDoneNotification: "s3ft_upload_done_notification",
   /** `sendtextmessage`: Sends a text message to a specified target. */
   SendTextMessage: "sendtextmessage",
   /** `servercreate`: Creates a new virtual server using the given properties and displays its ID, port and initial administrator privilege key. */
@@ -346,14 +326,8 @@ export const CommandName = {
   ServerTempPasswordList: "servertemppasswordlist",
   /** `setclientchannelgroup`: Sets the channel group of a client to the ID specified with cgid. */
   SetClientChannelGroup: "setclientchannelgroup",
-  /** `setupstream`: Starts a stream and announces it to the channel with a `notifystreamstarted`. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  SetupStream: "setupstream",
   /** `setconnectioninfo`: A client reporting its own connection statistics, in answer to notifyconnectioninforequest. Voice protocol only. */
   SetConnectionInfo: "setconnectioninfo",
-  /** `stopstream`: Stops a stream. The server does not check who asks. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  StopStream: "stopstream",
-  /** `streamsignaling`: Relays a signalling message, a JSON string, between the owner of a stream and a viewer it accepted. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
-  StreamSignaling: "streamsignaling",
   /** `tokenadd`: Alias for privilegekeyadd. */
   TokenAdd: "tokenadd",
   /** `tokendelete`: Alias for privilegekeydelete. */

@@ -12,12 +12,23 @@
 import { spawnSync } from "node:child_process";
 
 const reports = "api";
-// One config and one report per public entry point: `.`, `./client`,
-// `./query` and `./stream`.
+// One config and one report per public entry point (excluding `./versions`,
+// whose thousands of generated constants have a single `ClientVersion` shape):
+// `.`, `./client`, `./query`, `./file/classic`, `./file/s3` and `./stream`.
 const entries = [
   { specifier: "@honeybbq/teamspeak", name: "core", config: "api-extractor.core.json" },
   { specifier: "@honeybbq/teamspeak/client", name: "client", config: "api-extractor.client.jsonc" },
   { specifier: "@honeybbq/teamspeak/query", name: "query", config: "api-extractor.query.jsonc" },
+  {
+    specifier: "@honeybbq/teamspeak/file/classic",
+    name: "file-classic",
+    config: "api-extractor.file-classic.jsonc",
+  },
+  {
+    specifier: "@honeybbq/teamspeak/file/s3",
+    name: "file-s3",
+    config: "api-extractor.file-s3.jsonc",
+  },
   { specifier: "@honeybbq/teamspeak/stream", name: "stream", config: "api-extractor.stream.jsonc" },
 ];
 

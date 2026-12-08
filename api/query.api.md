@@ -4,12 +4,12 @@
 
 ```ts
 
+import { ClientDBID } from '@honeybbq/teamspeak';
 import { ClientStatus } from '@honeybbq/teamspeak';
 import { CommandExecutor } from '@honeybbq/teamspeak';
 import type { CommandMiddleware } from '@honeybbq/teamspeak';
 import { CommandOptions } from '@honeybbq/teamspeak';
 import { CommandRequest } from '@honeybbq/teamspeak';
-import type { Duplex } from 'node:stream';
 import type { LineMiddleware } from '@honeybbq/teamspeak';
 import { Listener } from '@honeybbq/teamspeak';
 import type { Logger } from '@honeybbq/teamspeak';
@@ -22,13 +22,19 @@ import { TeamspeakError } from '@honeybbq/teamspeak';
 import { Unsubscribe } from '@honeybbq/teamspeak';
 
 // @public
+export function addQueryLogin(client: CommandExecutor, name: string, options?: QueryLoginAddOptions): Promise<QueryLoginCreated>;
+
+// @public
 export function connectSsh(options: SshOptions): Promise<StreamTransport>;
 
 // @public
 export function connectTcp(options: TcpOptions): Promise<StreamTransport>;
 
 // @public
-export function defaultShouldRetry(error: Error): boolean;
+export function defaultQueryShouldRetry(error: Error): boolean;
+
+// @public
+export function deleteQueryLogin(client: CommandExecutor, databaseID: ClientDBID, options?: CommandOptions): Promise<void>;
 
 // @public
 export class GuestAccessError extends TeamspeakError {
@@ -45,6 +51,9 @@ export class LineTooLongError extends TeamspeakError {
     static readonly kind: string;
     readonly limit: number;
 }
+
+// @public
+export function listQueryLogins(client: CommandExecutor, options?: QueryLoginListOptions): Promise<QueryLogin[]>;
 
 // @public
 export class MissingDependencyError extends TeamspeakError {
@@ -80,6 +89,7 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
     on<K extends keyof QueryEventMap>(event: K, listener: Listener<QueryEventMap, K>): Unsubscribe;
     once<K extends keyof QueryEventMap>(event: K, listener: Listener<QueryEventMap, K>): Unsubscribe;
     registerNotifications(event: QueryEventCategory, channelID?: bigint | number, options?: CommandOptions): Promise<void>;
+    get remoteHost(): string | undefined;
     send(request: CommandRequest, options?: CommandOptions): Promise<Array<Record<string, string>>>;
     get serverFamily(): ServerFamily;
     get serverVersion(): string;
@@ -109,19 +119,11 @@ export interface QueryClientOptions {
     } | {
         readonly port: number;
     } | undefined;
-    readonly transport: QueryTransportOptions;
+    readonly transport: QueryTransportDescriptor;
 }
 
-// Warning: (ae-forgotten-export) The symbol "queryEventCategoryValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const QueryEventCategory: typeof queryEventCategoryValues;
-
-// @public
-export type QueryEventCategory = (typeof QueryEventCategory)[keyof typeof QueryEventCategory];
-
-// @public
-const queryEventCategoryValues: {
+export const QueryEventCategory: {
     readonly Server: "server";
     readonly Channel: "channel";
     readonly TextServer: "textserver";
@@ -132,19 +134,14 @@ const queryEventCategoryValues: {
 };
 
 // @public
+export type QueryEventCategory = (typeof QueryEventCategory)[keyof typeof QueryEventCategory];
+
+// @public
 export interface QueryEventMap extends ServerEventMap, SessionEventMap {
 }
 
-// Warning: (ae-forgotten-export) The symbol "queryEventNameValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const QueryEventName: typeof queryEventNameValues;
-
-// @public
-export type QueryEventName = (typeof QueryEventName)[keyof typeof QueryEventName];
-
-// @public
-const queryEventNameValues: {
+export const QueryEventName: {
     readonly TextMessage: "textMessage";
     readonly ClientEnter: "clientEnter";
     readonly ClientLeave: "clientLeave";
@@ -163,8 +160,35 @@ const queryEventNameValues: {
 };
 
 // @public
+export type QueryEventName = (typeof QueryEventName)[keyof typeof QueryEventName];
+
+// @public
 export interface QueryEventsOption {
     readonly categories: readonly QueryEventCategory[];
+}
+
+// @public
+export interface QueryLogin {
+    readonly databaseID: ClientDBID;
+    readonly name: string;
+    readonly serverID: ServerID;
+}
+
+// @public
+export interface QueryLoginAddOptions extends CommandOptions {
+    readonly databaseID?: ClientDBID | undefined;
+}
+
+// @public
+export interface QueryLoginCreated extends QueryLogin {
+    readonly password: string;
+}
+
+// @public
+export interface QueryLoginListOptions extends CommandOptions {
+    readonly limit?: number | undefined;
+    readonly pattern?: string | undefined;
+    readonly start?: number | undefined;
 }
 
 // @public
@@ -190,25 +214,14 @@ export interface QueryTransport {
 }
 
 // @public
-export type QueryTransportOptions = {
-    readonly kind: "tcp";
-    readonly host: string;
-    readonly port?: number | undefined;
-    readonly connect?: TcpConnector | undefined;
-    readonly login?: {
-        readonly name: string;
-        readonly password: string;
-    } | undefined;
-} | ({
-    readonly kind: "ssh";
-} & SshConnectOptions) | ({
-    readonly kind: "web";
-    readonly url: string;
-    readonly fetch?: typeof fetch | undefined;
-} & WebCredentials) | {
-    readonly kind: "custom";
-    readonly open: (signal?: AbortSignal) => Promise<QueryTransport>;
-};
+export interface QueryTransportDescriptor {
+    onSessionOpen?(client: QueryClient, signal?: AbortSignal): Promise<void>;
+    open(options?: {
+        readonly signal?: AbortSignal | undefined;
+    }): Promise<QueryTransport>;
+    readonly remoteHost?: string | undefined;
+    readonly supportsNotifications?: boolean | undefined;
+}
 
 // @public
 export interface QueryTransportStats {
@@ -323,6 +336,9 @@ export type SshOptions = SshConnectOptions & {
 };
 
 // @public
+export function sshQuery(options: SshOptions): QueryTransportDescriptor;
+
+// @public
 export interface SshSuppliedConnectionOptions {
     readonly connection: SshConnection;
     readonly guest?: never;
@@ -342,19 +358,15 @@ export class StreamTransport implements QueryTransport {
         readonly address: string;
     });
     close(): Promise<void>;
-    // (undocumented)
     onClose: ((error: Error | undefined) => void) | null;
-    // (undocumented)
     onLine: ((line: string) => void) | null;
-    // (undocumented)
     send(line: string): Promise<void>;
-    // (undocumented)
     stats(): QueryTransportStats;
     readonly supportsNotifications = true;
 }
 
 // @public
-export type TcpConnector = (host: string, port: number) => Duplex | Promise<Duplex>;
+export type TcpConnector = (host: string, port: number) => QueryStream | Promise<QueryStream>;
 
 // @public
 export interface TcpOptions {
@@ -365,6 +377,17 @@ export interface TcpOptions {
 }
 
 // @public
+export function tcpQuery(options: TcpQueryOptions): QueryTransportDescriptor;
+
+// @public
+export interface TcpQueryOptions extends TcpOptions {
+    readonly login?: {
+        readonly name: string;
+        readonly password: string;
+    } | undefined;
+}
+
+// @public
 export type WebCredentials = {
     readonly apiKey: string;
     readonly guest?: never;
@@ -372,6 +395,9 @@ export type WebCredentials = {
     readonly guest: true;
     readonly apiKey?: never;
 };
+
+// @public
+export function webQuery(options: WebQueryOptions): QueryTransportDescriptor;
 
 // @public
 export class WebQueryHttpError extends TeamspeakError {
@@ -391,17 +417,12 @@ export type WebQueryOptions = WebCredentials & {
 // @public
 export class WebQueryTransport implements QueryTransport {
     constructor(options: WebQueryOptions);
-    // (undocumented)
     close(): Promise<void>;
-    // (undocumented)
     onClose: ((error: Error | undefined) => void) | null;
-    // (undocumented)
     onLine: ((line: string) => void) | null;
-    // (undocumented)
     send(line: string, options?: {
         readonly signal?: AbortSignal;
     }): Promise<void>;
-    // (undocumented)
     stats(): QueryTransportStats;
     readonly supportsNotifications = false;
 }

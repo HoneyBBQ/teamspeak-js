@@ -22,7 +22,7 @@
  * `privilegekeyadd tokentype=0 tokenid1=<server admin sgid> tokenid2=0`.
  */
 import { Readable } from "node:stream";
-import { initFileUpload } from "../src/core/api/files.js";
+import { initFileUpload, uploadFileData } from "../src/file/classic/index.js";
 import { Client, clientInternals } from "../src/client/client.js";
 import { CommandTimeoutError, ServerError } from "../src/core/index.js";
 import { asChannelID } from "../src/core/command/ids.js";
@@ -190,7 +190,7 @@ const msgid = messages[0]?.["msgid"] ?? "1";
 const upload = await initFileUpload(me, asChannelID(1n), "/probe.txt", 3n)
   .then(async (info) => {
     const host = addr.slice(0, addr.lastIndexOf(":"));
-    await me.uploadFileData(host, info, Readable.from([Buffer.from([1, 2, 3])]));
+    await uploadFileData(host, info, Readable.from([Buffer.from([1, 2, 3])]));
     return "uploaded";
   })
   .catch((e: Error) => `upload failed: ${e.message}`);

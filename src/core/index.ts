@@ -23,9 +23,7 @@ export {
   asAPIKeyID,
   asBanID,
   asChannelID,
-  asClientFileTransferID,
   asMessageID,
-  asServerFileTransferID,
   asServerID,
   asChannelGroupID,
   asClientDBID,
@@ -39,9 +37,7 @@ export {
 export type {
   APIKeyID,
   BanID,
-  ClientFileTransferID,
   MessageID,
-  ServerFileTransferID,
   ServerID,
   ChannelGroupID,
   ChannelID,
@@ -113,8 +109,6 @@ export type {
   LineMiddleware,
   LineOptions,
   LineSender,
-  FileDownloadInfo,
-  FileUploadInfo,
   Logger,
 } from "./types.js";
 
@@ -389,36 +383,11 @@ export type {
   LogViewOptions,
 } from "./api/moderation.js";
 
-export {
-  listFiles,
-  listFilesRecursive,
-  getFileInfo,
-  deleteFile,
-  createDirectory,
-  renameFile,
-  stopFileTransfer,
-  listActiveTransfers,
-  initFileUpload,
-  initFileDownload,
-} from "./api/files.js";
-export type {
-  FileEntry,
-  FileOptions,
-  FileTreeEntry,
-  FileTreeOptions,
-  FileRenameOptions,
-  FileTransferStopOptions,
-  ActiveTransfer,
-  FileUploadOptions,
-  FileDownloadOptions,
-} from "./api/files.js";
-
-export { avatarFileName, removeAvatar } from "./api/avatars.js";
+export { avatarFileName } from "./api/avatars.js";
 
 export {
   iconIDOf,
   iconFileName,
-  removeIcon,
   setChannelIcon,
   setServerGroupIcon,
   setChannelGroupIcon,
@@ -426,25 +395,8 @@ export {
   setServerIcon,
 } from "./api/icons.js";
 
-export {
-  addAPIKey,
-  listAPIKeys,
-  deleteAPIKey,
-  listQueryLogins,
-  addQueryLogin,
-  deleteQueryLogin,
-  setQueryLogin,
-} from "./api/credentials.js";
-export type {
-  APIKey,
-  APIKeyCreated,
-  APIKeyOptions,
-  APIKeyListOptions,
-  QueryLogin,
-  QueryLoginCreated,
-  QueryLoginListOptions,
-  QueryLoginAddOptions,
-} from "./api/credentials.js";
+export { addAPIKey, listAPIKeys, deleteAPIKey } from "./api/credentials.js";
+export type { APIKey, APIKeyCreated, APIKeyOptions, APIKeyListOptions } from "./api/credentials.js";
 
 export {
   listServers,

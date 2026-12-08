@@ -50,8 +50,8 @@ import { getServerVariables } from "./api/voice.js";
 import { Client } from "./client.js";
 import { generateIdentitySync } from "./crypto/identity.js";
 import type { EventMap } from "./types.js";
-import { QueryClient } from "../query/client.js";
-import type { QueryClientOptions } from "../query/options.js";
+import { QueryClient, tcpQuery, webQuery } from "@honeybbq/teamspeak/query";
+import type { QueryClientOptions } from "@honeybbq/teamspeak/query";
 
 const ADDR = process.env["TEAMSPEAK_ADDR"];
 const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
@@ -65,24 +65,22 @@ const RUN = Date.now().toString(36).slice(-5);
 function adminOptions(): QueryClientOptions {
   if (QUERY_KIND === "web") {
     return {
-      transport: {
-        kind: "web",
+      transport: webQuery({
         url: process.env["TEAMSPEAK_QUERY_URL"] ?? "",
         apiKey: process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "",
-      },
+      }),
       server: { id: 1 },
     };
   }
   return {
-    transport: {
-      kind: "tcp",
+    transport: tcpQuery({
       host: process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1",
       port: Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011"),
       login: {
         name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
         password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
       },
-    },
+    }),
     server: { id: 1 },
     nickname: `ts-js-view-admin-${RUN}`,
   };
@@ -598,35 +596,38 @@ describe.skipIf(SKIP)("Server view, groups and server — live", () => {
 
   it("patches the announced server properties, and the rest after getServerVariables", async () => {
     const view = watcher.view;
-    expect(view.server["virtualserver_name"]).toBe(original["virtualserver_name"]);
-    expect(Object.keys(view.server).every((key) => key.startsWith("virtualserver_"))).toBe(true);
+    expect(view.server.name).toBe(original["virtualserver_name"]);
+    expect(view.server.raw["virtualserver_name"]).toBe(original["virtualserver_name"]);
+    expect(Object.keys(view.server.raw).every((key) => key.startsWith("virtualserver_"))).toBe(
+      true,
+    );
 
     const renamed = nextEvent(watcher, "serverEdited", () => true);
     await editServer(admin, { virtualserver_name: `vg-name-${RUN}` });
     await renamed;
-    expect(view.server["virtualserver_name"]).toBe(`vg-name-${RUN}`);
-    expect(view.serverName).toBe(`vg-name-${RUN}`);
+    expect(view.server.raw["virtualserver_name"]).toBe(`vg-name-${RUN}`);
+    expect(view.server.name).toBe(`vg-name-${RUN}`);
 
     // The server does not say which of these changed: the edit arrives empty.
     const silent = nextEvent(watcher, "serverEdited", () => true);
-    const oldWelcome = view.server["virtualserver_welcomemessage"];
-    const oldMax = view.server["virtualserver_maxclients"];
+    const oldWelcome = view.server.welcomeMessage;
+    const oldMax = view.server.maxClients;
     await editServer(admin, {
       virtualserver_welcomemessage: `vg-welcome-${RUN}`,
       virtualserver_maxclients: String(Number(original["virtualserver_maxclients"] ?? "32") - 1),
     });
     const event = await silent;
     expect(event.changes).toEqual({});
-    expect(view.server["virtualserver_welcomemessage"]).toBe(oldWelcome);
-    expect(view.server["virtualserver_maxclients"]).toBe(oldMax);
+    expect(view.server.welcomeMessage).toBe(oldWelcome);
+    expect(view.server.maxClients).toBe(oldMax);
 
     const variables = await getServerVariables(watcher);
     expect(variables["virtualserver_welcomemessage"]).toBe(`vg-welcome-${RUN}`);
-    expect(view.server["virtualserver_welcomemessage"]).toBe(`vg-welcome-${RUN}`);
-    expect(view.server["virtualserver_maxclients"]).toBe(variables["virtualserver_maxclients"]);
+    expect(view.server.welcomeMessage).toBe(`vg-welcome-${RUN}`);
+    expect(view.server.raw["virtualserver_maxclients"]).toBe(variables["virtualserver_maxclients"]);
 
     const info = await getServerInfo(admin);
-    for (const [key, value] of Object.entries(view.server)) {
+    for (const [key, value] of Object.entries(view.server.raw)) {
       expect(info[key], key).toBe(value);
     }
 
@@ -640,11 +641,11 @@ describe.skipIf(SKIP)("Server view, groups and server — live", () => {
     });
     await decorated;
     await getServerVariables(watcher);
-    console.log("icon as held:", view.server["virtualserver_icon_id"]);
-    expect(view.serverIconID).toBe(2766950830);
-    expect(view.serverBannerImageURL).toBe(`https://example.com/vg-${RUN}.png`);
+    console.log("icon as held:", view.server.raw["virtualserver_icon_id"]);
+    expect(view.server.iconID).toBe(2766950830);
+    expect(view.server.bannerImageURL).toBe(`https://example.com/vg-${RUN}.png`);
     for (const counter of ["clientsonline", "channelsonline", "uptime", "client_connections"]) {
-      expect(view.server).not.toHaveProperty(`virtualserver_${counter}`);
+      expect(view.server.raw).not.toHaveProperty(`virtualserver_${counter}`);
       expect(variables).toHaveProperty(`virtualserver_${counter}`);
     }
   }, 60_000);

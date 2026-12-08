@@ -13,7 +13,8 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { deleteQueryLogin, listQueryLogins } from "./credentials.js";
+import { deleteQueryLogin, listQueryLogins, type QueryLogin } from "./credentials.js";
+import { setQueryLogin } from "@honeybbq/teamspeak/client";
 import {
   ErrorCode,
   LogLevel,
@@ -54,7 +55,6 @@ import {
   PropertyName,
   sendOfflineMessage,
   setClientChannelGroup,
-  setQueryLogin,
   updateMessageFlag,
   viewLog,
   addLog,
@@ -63,7 +63,6 @@ import {
   type BanEntry,
   type ChannelID,
   type ClientDBID,
-  type QueryLogin,
 } from "@honeybbq/teamspeak";
 import type { Client } from "../client/client.js";
 import type { QueryClient } from "./client.js";

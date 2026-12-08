@@ -30,7 +30,6 @@ import {
   SECOND,
 } from "./command.js";
 import type { WireNames } from "./command.js";
-import { deleteFile, getFileInfo, initFileUpload, listFiles, renameFile } from "./files.js";
 import {
   addPrivilegeKey,
   listChannelGroupClients,
@@ -119,29 +118,6 @@ describe("password handling", () => {
     // Not `cpw=` — an empty parameter and no parameter are different things.
     expect(execCommand).toHaveBeenCalledWith("clientmove clid=7 cid=42", 10_000);
   });
-
-  it("hashes the password in the file transfer commands too", async () => {
-    const { client, execCommandWithResponse } = fakeClient();
-    await listFiles(client, asChannelID(1), "/", { password: "secret" });
-
-    const digest = createHash("sha1").update("secret").digest("base64");
-    expect(execCommandWithResponse).toHaveBeenCalledWith(
-      `ftgetfilelist cid=1 path=\\/ cpw=${digest.replaceAll("/", "\\/")}`,
-      10_000,
-    );
-  });
-
-  it("sends a multi-file delete as one row per name", async () => {
-    const { client, execCommand } = fakeClient();
-    await deleteFile(client, asChannelID(1), ["/a", "/b c"]);
-
-    // One name parameter holding "/a|/b" (escaped as \p) is a single path,
-    // which the server refuses; the names are rows of the command.
-    expect(execCommand).toHaveBeenCalledWith(
-      "ftdeletefile cid=1 cpw= name=\\/a|name=\\/b\\sc",
-      10_000,
-    );
-  });
 });
 
 describe("parameter encoding", () => {
@@ -223,53 +199,6 @@ describe("createdGroupID", () => {
     expect(() =>
       createdGroupID([{ sgid: "1", name: "Guest" }], "sgid", "bots", "servergroupadd"),
     ).toThrow();
-  });
-});
-
-describe("file transfer negotiation", () => {
-  // The answer arrives after the command returns and is matched only by the
-  // echoed clientftfid, so two negotiations must not share one.
-  it("gives each negotiation its own clientftfid", async () => {
-    const { client, execCommandWithResponse } = fakeClient();
-    execCommandWithResponse.mockResolvedValue([{ ftkey: "k", port: "30033" }]);
-    await initFileUpload(client, asChannelID(1n), "/a", 3n);
-    await initFileUpload(client, asChannelID(1n), "/b", 3n);
-
-    const ids = execCommandWithResponse.mock.calls.map(
-      ([cmd]) => /clientftfid=(\d+)/.exec(cmd)?.[1],
-    );
-    expect(ids[0]).toBeDefined();
-    expect(ids[0]).not.toBe(ids[1]);
-  });
-
-  // An upload used to replace a file already at the path unless told not to.
-  it("does not overwrite unless asked to", async () => {
-    const { client, execCommandWithResponse } = fakeClient();
-    execCommandWithResponse.mockResolvedValue([{ ftkey: "k", port: "30033" }]);
-    await initFileUpload(client, asChannelID(1n), "/a", 3n);
-    await initFileUpload(client, asChannelID(1n), "/a", 3n, { overwrite: true });
-
-    const flags = execCommandWithResponse.mock.calls.map(
-      ([cmd]) => /overwrite=(\d)/.exec(cmd)?.[1],
-    );
-    expect(flags).toEqual(["0", "1"]);
-  });
-
-  it("returns what the upload answer carries", async () => {
-    const { client, execCommandWithResponse } = fakeClient();
-    execCommandWithResponse.mockResolvedValue([
-      { clientftfid: "1", serverftfid: "2", ftkey: "key", port: "30033", seekpos: "0" },
-    ]);
-    const info = await initFileUpload(client, asChannelID(1n), "/a", 3n);
-
-    expect(info).toEqual({
-      fileTransferKey: "key",
-      port: 30033,
-      size: 3n,
-      seekPosition: 0n,
-      clientFileTransferID: 1,
-      serverFileTransferID: 2,
-    });
   });
 });
 
@@ -651,22 +580,6 @@ describe("other fixes", () => {
     expect(sent[0]).toBe("sendtextmessage targetmode=2 msg=hi");
   });
 
-  it("tells directories from files, and reads TS6 times", async () => {
-    const { client } = recordingClient(
-      [
-        { name: "dir", size: "0", datetime: "1791764662000", type: "0" },
-        { name: "a.txt", size: "3", datetime: "1791768571000", type: "1" },
-      ],
-      [{ name: "/a.txt", size: "3", datetime: "1791768571000000000" }],
-    );
-    const [dir, file] = await listFiles(client, asChannelID(1), "/");
-    const info = await getFileInfo(client, asChannelID(1), "/a.txt");
-
-    expect(dir?.isDirectory).toBe(true);
-    expect(file?.isDirectory).toBe(false);
-    expect(info.modifiedAt).toEqual(file?.modifiedAt);
-  });
-
   it("reads icon ids and channel order with their types", async () => {
     const { client } = recordingClient([
       { cid: "2", channel_order: "1", channel_icon_id: "-1528016466" },
@@ -859,10 +772,9 @@ describe("CommandOptions", () => {
     await listChannels(client, commandOptions);
     await moveClient(client, asClientID(1), asChannelID(2), { password: "pw", ...commandOptions });
     await createChannel(client, { name: "x" }, commandOptions);
-    await listFiles(client, asChannelID(1), "/", { password: "", ...commandOptions });
 
     // The executor sees the signal and timeoutMs, never a command's own options.
-    expect(options).toEqual([commandOptions, commandOptions, commandOptions, commandOptions]);
+    expect(options).toEqual([commandOptions, commandOptions, commandOptions]);
   });
 
   it("is undefined when the caller passes none", async () => {
@@ -888,18 +800,6 @@ describe("names", () => {
 
 // The same call encodes the same way in the Go SDK.
 describe("parameter parity", () => {
-  it("renames a file with cpw always, and tcid and tcpw only together", async () => {
-    const { client, sent } = recordingClient();
-    const cid = asChannelID(1n);
-    await renameFile(client, cid, "/a", "/b");
-    await renameFile(client, cid, "/a", "/b", { targetChannelPassword: "x" });
-    await renameFile(client, cid, "/a", "/b", { targetChannelID: asChannelID(0n) });
-    await renameFile(client, cid, "/a", "/b", { targetChannelID: asChannelID(2n) });
-
-    const plain = "ftrenamefile cid=1 oldname=\\/a newname=\\/b cpw=";
-    expect(sent).toEqual([plain, plain, plain, `${plain} tcid=2 tcpw=`]);
-  });
-
   it("views the log with reverse and instance always, lines only when above 0", async () => {
     const { client, sent } = recordingClient([{ last_pos: "0" }], [{ last_pos: "0" }]);
     await viewLog(client);

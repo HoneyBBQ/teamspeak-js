@@ -23,13 +23,7 @@ import {
   listChannelPermissions,
   listChannels,
 } from "./channels.js";
-import {
-  addAPIKey,
-  addQueryLogin,
-  listAPIKeys,
-  listQueryLogins,
-  setQueryLogin,
-} from "./credentials.js";
+import { addAPIKey, listAPIKeys } from "./credentials.js";
 import { createServer, createServerSnapshot, listServers } from "./instance.js";
 import {
   findClientDatabase,
@@ -48,13 +42,6 @@ import {
   listClientPermissions,
   listClients,
 } from "./clients.js";
-import {
-  getFileInfo,
-  initFileDownload,
-  initFileUpload,
-  listActiveTransfers,
-  listFiles,
-} from "./files.js";
 import {
   addPrivilegeKey,
   copyChannelGroup,
@@ -292,11 +279,6 @@ const commands: Record<string, (c: CommandExecutor) => Promise<unknown>> = {
   findClientDatabaseByUID: (c) => findClientDatabaseByUID(c, "x"),
   getClientDatabaseInfo: (c) => getClientDatabaseInfo(c, cldbid),
   listClientPermissions: (c) => listClientPermissions(c, cldbid),
-  listFiles: (c) => listFiles(c, cid, "/"),
-  getFileInfo: (c) => getFileInfo(c, cid, "/a"),
-  listActiveTransfers: (c) => listActiveTransfers(c),
-  initFileUpload: (c) => initFileUpload(c, cid, "/a", 3n),
-  initFileDownload: (c) => initFileDownload(c, cid, "/a"),
   listChannelGroups: (c) => listChannelGroups(c),
   createChannelGroup: (c) => createChannelGroup(c, "x", GroupType.Regular),
   copyChannelGroup: (c) =>
@@ -331,9 +313,6 @@ const commands: Record<string, (c: CommandExecutor) => Promise<unknown>> = {
   getServerIDByPort: (c) => getServerIDByPort(c, 9987),
   listAPIKeys: (c) => listAPIKeys(c),
   addAPIKey: (c) => addAPIKey(c, "read"),
-  listQueryLogins: (c) => listQueryLogins(c),
-  addQueryLogin: (c) => addQueryLogin(c, "x"),
-  setQueryLogin: (c) => setQueryLogin(c, "x"),
   getOwnPermission: (c) => getOwnPermission(c, permission),
   getOwnPermissions: (c) => getOwnPermissions(c, [permission, permission]),
   listCustomProperties: (c) => listCustomProperties(c, cldbid),

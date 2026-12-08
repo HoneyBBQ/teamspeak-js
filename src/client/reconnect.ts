@@ -31,7 +31,7 @@ const PERMANENT_SERVER_ERRORS: ReadonlySet<number> = new Set([
  * someone removed the client on purpose. Nor is an AlreadyConnectedError: the
  * client was connected by other means; nor an InvalidAddressError.
  */
-export function defaultShouldRetry(error: Error): boolean {
+export function defaultClientShouldRetry(error: Error): boolean {
   // The client is connected, or connecting, already: there is nothing to retry.
   if (error instanceof AlreadyConnectedError) return false;
   // An address that cannot be one stays that way.

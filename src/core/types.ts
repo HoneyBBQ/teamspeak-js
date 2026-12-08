@@ -1,4 +1,3 @@
-import type { ClientFileTransferID, ServerFileTransferID } from "./command/ids.js";
 import type { CommandExecutor } from "./command/request.js";
 
 // ---- Client version -----------------------------------------------------------
@@ -139,45 +138,6 @@ export const consoleLogger: Logger = Object.freeze({
   error: console.error.bind(console),
 });
 
-/** A negotiated upload, as `initFileUpload` returns it: what to dial and send. */
-export interface FileUploadInfo {
-  /** The key that identifies the transfer on the file transfer connection. */
-  readonly fileTransferKey: string;
-  /** The file's whole size in bytes, as the negotiation declared it. */
-  readonly size: bigint;
-  /**
-   * Where the upload continues from, in bytes: 0 for a fresh upload, and with
-   * `resume` the size of the partial file the server holds. The data to send
-   * is the file from here on.
-   */
-  readonly seekPosition: bigint;
-  /** The client's id for the transfer. */
-  readonly clientFileTransferID: ClientFileTransferID;
-  /** The server's id for the transfer. */
-  readonly serverFileTransferID: ServerFileTransferID;
-  /** The file transfer port to dial, on the host the connection uses. */
-  readonly port: number;
-}
-
-/** A negotiated download, as `initFileDownload` returns it: what to dial and receive. */
-export interface FileDownloadInfo {
-  /** The key that identifies the transfer on the file transfer connection. */
-  readonly fileTransferKey: string;
-  /** The file's whole size in bytes, whatever `seekPosition` is. */
-  readonly size: bigint;
-  /**
-   * Where the download starts from, in bytes, as it was asked for: the server
-   * sends the file from here to its end, `size` less this many bytes.
-   */
-  readonly seekPosition: bigint;
-  /** The client's id for the transfer. */
-  readonly clientFileTransferID: ClientFileTransferID;
-  /** The server's id for the transfer. */
-  readonly serverFileTransferID: ServerFileTransferID;
-  /** The file transfer port to dial, on the host the connection uses. */
-  readonly port: number;
-}
-
 /** Removes a listener; calling it again does nothing. Also a `Disposable`, for `using`. */
 export type Unsubscribe = (() => void) & Disposable;
 
@@ -275,7 +235,7 @@ export const ServerExtension = {
   FileTime: "FILETIME",
   /** Peer to peer streams (screen share), which `@honeybbq/teamspeak/stream` needs. */
   StreamP2P: "STREAM_P2P",
-  /** S3 file transfer, which the client's `uploadS3File` and the other S3 functions need. */
+  /** S3 file transfer, which `@honeybbq/teamspeak/file/s3` needs. */
   S3: "s3",
 } as const;
 Object.freeze(ServerExtension);

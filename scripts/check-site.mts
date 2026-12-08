@@ -47,6 +47,8 @@ const ENTRY_SLUGS: Record<string, string> = {
   ".": "core",
   "./client": "client",
   "./query": "query",
+  "./file/classic": "file-classic",
+  "./file/s3": "file-s3",
   "./stream": "stream",
   "./versions": "versions",
 };
@@ -82,7 +84,7 @@ for (const file of readdirSync("docs").filter((f) => f.endsWith(".md"))) {
   checkNonEmpty(legacyRedirect, `Legacy document redirect for docs/${file}`);
 }
 
-for (const expSlug of ["stream", "query"]) {
+for (const expSlug of ["stream", "query", "file-s3"]) {
   const full = resolve(root, `docs/api/${expSlug}/index.html`);
   if (existsSync(full)) {
     const html = readFileSync(full, "utf8");

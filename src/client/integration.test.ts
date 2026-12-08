@@ -46,11 +46,14 @@ import {
 } from "@honeybbq/teamspeak";
 import {
   deleteFile,
+  downloadFileData,
   getFileInfo,
   initFileDownload,
   initFileUpload,
   listFiles,
-} from "@honeybbq/teamspeak";
+  uploadFileData,
+} from "@honeybbq/teamspeak/file/classic";
+import { fromNodeWritable } from "@honeybbq/teamspeak";
 import {
   deleteMessage,
   getMessage,
@@ -77,8 +80,8 @@ import {
   GroupType,
 } from "@honeybbq/teamspeak";
 import type { ClientID, ServerGroupID } from "@honeybbq/teamspeak";
-import { QueryClient } from "../query/client.js";
-import type { QueryClientOptions } from "../query/options.js";
+import { QueryClient, tcpQuery, webQuery } from "@honeybbq/teamspeak/query";
+import type { QueryClientOptions } from "@honeybbq/teamspeak/query";
 import type { EventMap } from "./types.js";
 import { Windows_3_6_3_1701166057 } from "../versions/index.js";
 
@@ -562,7 +565,7 @@ describe.skipIf(SKIP)("Integration — live TeamSpeak server", () => {
         calls.push([name, i as Record<string, unknown>]);
       };
     const forUpload = traceInto(uploadCalls);
-    await sharedClient.uploadFileData(host, upload, Readable.from([payload]), {
+    await uploadFileData(host, upload, Readable.from([payload]), {
       trace: {
         dialStart: forUpload("dialStart"),
         dialDone: forUpload("dialDone"),
@@ -606,7 +609,7 @@ describe.skipIf(SKIP)("Integration — live TeamSpeak server", () => {
           done();
         },
       });
-      await sharedClient.downloadFileData(host, download, sink);
+      await downloadFileData(host, download, fromNodeWritable(sink));
       expect(Buffer.concat(chunks).equals(payload)).toBe(true);
     } finally {
       await deleteFile(sharedClient, cid, [path]);
@@ -622,7 +625,7 @@ describe.skipIf(SKIP)("Integration — live TeamSpeak server", () => {
     const host = ADDR!.slice(0, ADDR!.lastIndexOf(":"));
     for (const path of paths) {
       const upload = await initFileUpload(sharedClient, cid, path, 1n);
-      await sharedClient.uploadFileData(host, upload, Readable.from([Buffer.from("x")]));
+      await uploadFileData(host, upload, Readable.from([Buffer.from("x")]));
     }
     const names = async (): Promise<string[]> =>
       (await listFiles(sharedClient, cid, "/")).map((f) => `/${f.name}`);
@@ -962,24 +965,22 @@ const EVENT_MS = 8_000;
 function adminOptions(): QueryClientOptions {
   if (QUERY_KIND === "web") {
     return {
-      transport: {
-        kind: "web",
+      transport: webQuery({
         url: process.env["TEAMSPEAK_QUERY_URL"] ?? "",
         apiKey: process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "",
-      },
+      }),
       server: { id: 1 },
     };
   }
   return {
-    transport: {
-      kind: "tcp",
+    transport: tcpQuery({
       host: process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1",
       port: Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011"),
       login: {
         name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
         password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
       },
-    },
+    }),
     server: { id: 1 },
     nickname: "ts-js-live-admin",
   };

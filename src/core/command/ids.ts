@@ -43,10 +43,6 @@ export type APIKeyID = bigint & { readonly __brand: "APIKeyID" };
 export type MessageID = bigint & { readonly __brand: "MessageID" };
 /** A virtual server on an instance (`sid`, `virtualserver_id`). */
 export type ServerID = bigint & { readonly __brand: "ServerID" };
-/** The client's id for a file transfer (`clientftfid`), a 16-bit value it chooses. */
-export type ClientFileTransferID = number & { readonly __brand: "ClientFileTransferID" };
-/** The server's id for a file transfer (`serverftfid`), a 16-bit value. */
-export type ServerFileTransferID = number & { readonly __brand: "ServerFileTransferID" };
 
 const MAX_UINT16 = 0xffff;
 const MAX_UINT32 = 0xffff_ffff;
@@ -83,12 +79,6 @@ export const asMessageID = (v: bigint | number): MessageID =>
   uint64(v, "a message id") as MessageID;
 /** Brand a virtual server id, an integer from 0 to 2^64-1. */
 export const asServerID = (v: bigint | number): ServerID => uint64(v, "a server id") as ServerID;
-/** Brand the client's id for a file transfer, an integer from 0 to 65535. */
-export const asClientFileTransferID = (v: number): ClientFileTransferID =>
-  uintInRange(v, MAX_UINT16, "a client file transfer id") as ClientFileTransferID;
-/** Brand the server's id for a file transfer, an integer from 0 to 65535. */
-export const asServerFileTransferID = (v: number): ServerFileTransferID =>
-  uintInRange(v, MAX_UINT16, "a server file transfer id") as ServerFileTransferID;
 
 /** Brand a channel id, an integer from 0 to 2^64-1, from a number or a bigint. */
 export const asChannelID = (v: bigint | number): ChannelID =>

@@ -2,8 +2,7 @@ import { StreamTransport } from "./stream.js";
 import type { QueryStream } from "./stream.js";
 import { combineSignals, normalizeRemoteHost } from "./transport.js";
 import type { QueryTransport, QueryTransportDescriptor, QueryTransportStats } from "./transport.js";
-// Wave 3: switch to "#ssh-connect"
-import { openDefaultSshConnection } from "./node-ssh-connect.js";
+import { openDefaultSshConnection } from "#ssh-connect";
 
 /**
  * Over SSH, how long a command waits for its answer before the transport writes

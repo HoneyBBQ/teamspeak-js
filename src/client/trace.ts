@@ -2,8 +2,8 @@ import type { ChannelID, ClientID } from "@honeybbq/teamspeak";
 import type { ServerCapabilities } from "./capabilities.js";
 import type { ResolvedAddr } from "./types.js";
 
-/** The values of the table below, before freezing. */
-const connectPhaseValues = {
+/** Where a connection attempt can fail; see {@link AttemptFailedInfo}. */
+export const ConnectPhase = {
   /** Opening the socket, or the address was not usable once resolved. */
   Open: "open",
   /** The handshake, from the first packet until the shared secret exists. */
@@ -11,9 +11,7 @@ const connectPhaseValues = {
   /** After the handshake, waiting for the server to accept the client: a wrong password, a ban or an invalid nickname end here. */
   Join: "join",
 } as const;
-/** Where a connection attempt can fail; see {@link AttemptFailedInfo}. */
-export const ConnectPhase: typeof connectPhaseValues =
-  /* @__PURE__ */ Object.freeze(connectPhaseValues);
+Object.freeze(ConnectPhase);
 /**
  * One of {@link ConnectPhase}. May gain members in a minor release: a
  * `switch` over it needs a default case.

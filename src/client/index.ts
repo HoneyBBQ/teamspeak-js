@@ -3,7 +3,9 @@
  * TeamSpeak application does, and sends and receives voice.
  *
  * Only what belongs to the voice protocol is exported here. The typed commands,
- * ids and errors every client shares come from `@honeybbq/teamspeak`.
+ * ids and errors every client shares come from `@honeybbq/teamspeak`; classic
+ * and S3 file transfers live in `@honeybbq/teamspeak/file/classic` and
+ * `@honeybbq/teamspeak/file/s3`.
  *
  * @module @honeybbq/teamspeak/client
  */
@@ -16,7 +18,7 @@ export { Resolver, lookupTSDNS } from "./discovery/resolver.js";
 export type { ResolverOptions, SrvRecord } from "./discovery/resolver.js";
 
 export { ViewStatus } from "./view.js";
-export type { ServerView, ViewChangedEvent, ViewReadyEvent } from "./view.js";
+export type { ServerView, ViewChangedEvent, ViewReadyEvent, ViewServer } from "./view.js";
 
 export type {
   EventMap,
@@ -33,13 +35,9 @@ export type {
   EventIterator,
   RoundTripEstimate,
   SocketFactory,
-  FileTransferSocketFactory,
 } from "./types.js";
 
 export {
-  FileTransferError,
-  S3TransferError,
-  S3UnsupportedError,
   HandshakeError,
   PuzzleTooHardError,
   InvalidAddressError,
@@ -50,28 +48,19 @@ export {
 } from "./errors.js";
 
 // Commands only the voice protocol has.
-export * from "./api/voice.js";
-export * from "./api/avatars.js";
-export * from "./api/files.js";
-export * from "./api/s3.js";
-export * from "./api/s3-avatars.js";
-
-// File transfer data
 export {
-  dialFileTransfer,
-  uploadFileData,
-  downloadFileData,
-  FileTransferStage,
-} from "./transfer.js";
-export type {
-  FileTransferOptions,
-  FileTransferTrace,
-  FileTransferDialStartInfo,
-  FileTransferDialDoneInfo,
-  FileTransferProgressInfo,
-  FileTransferDoneInfo,
-  FileTransferFailedInfo,
-} from "./transfer.js";
+  getChannelDescription,
+  getServerVariables,
+  subscribeChannel,
+  unsubscribeChannel,
+  subscribeAllChannels,
+  unsubscribeAllChannels,
+  verifyServerPassword,
+  verifyChannelPassword,
+  muteClients,
+  unmuteClients,
+  setQueryLogin,
+} from "./api/voice.js";
 
 // Tracing a connection attempt
 export { ConnectPhase } from "./trace.js";
@@ -102,7 +91,7 @@ export { commandChannel, incomingChannel } from "./diagnostics.js";
 export type { CommandTrace, IncomingTrace } from "./diagnostics.js";
 
 // Reconnection policy
-export { defaultShouldRetry } from "./reconnect.js";
+export { defaultClientShouldRetry } from "./reconnect.js";
 
 // Identity
 export {

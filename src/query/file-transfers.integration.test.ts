@@ -13,25 +13,26 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { connect, createServer } from "node:net";
-import { Readable, Writable, type Duplex } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { ServerError, createChannel, fromNodeWritable, type ChannelID } from "@honeybbq/teamspeak";
 import {
-  ServerError,
-  createChannel,
+  FileTransferError,
   createDirectory,
   deleteFile,
+  dialFileTransfer,
+  downloadFile,
+  fromNodeSocket,
   getFileInfo,
   initFileUpload,
   listActiveTransfers,
-  stopFileTransfer,
   listFilesRecursive,
-  type ChannelID,
-  type CommandExecutor,
-} from "@honeybbq/teamspeak";
-import { FileTransferError } from "../client/errors.js";
+  stopFileTransfer,
+  uploadFile,
+  type FileClient,
+  type FileTransferStream,
+} from "@honeybbq/teamspeak/file/classic";
 import type { Client } from "../client/client.js";
-import { downloadFile, uploadFile } from "../client/api/files.js";
-import { dialFileTransfer } from "../client/transfer.js";
 import {
   KINDS,
   LiveSession,
@@ -68,7 +69,7 @@ describe.skipIf(SKIP)("Integration — one-call file transfers and the recursive
     await session.close();
   }, 60_000);
 
-  const via = (kind: Kind | "voice"): CommandExecutor =>
+  const via = (kind: Kind | "voice"): FileClient =>
     kind === "voice" ? voice : session.clients.get(kind)!;
   /** A query connection names the host of the file transfer port; a voice client knows its own. */
   const hostFor = (kind: Kind | "voice"): { host?: string } =>
@@ -113,7 +114,7 @@ describe.skipIf(SKIP)("Integration — one-call file transfers and the recursive
         expect(
           await downloadFile(exec, cid, "docs/deep/streamed.bin", {
             ...route,
-            dest,
+            dest: fromNodeWritable(dest),
             maxSize: 1,
           }),
         ).toBeUndefined();
@@ -188,7 +189,7 @@ describe.skipIf(SKIP)("Integration — one-call file transfers and the recursive
       it("holds the file when the upload resolves, resumes both ways, and checks sizes", async () => {
         const exec = via(kind);
         const route = hostFor(kind);
-        const host = route.host ?? voice.host;
+        const host = route.host ?? voice.remoteHost!;
         const cid = await createChannel(session.first(), {
           name: stamp("ts-js-ft-r"),
           isPermanent: true,
@@ -204,11 +205,11 @@ describe.skipIf(SKIP)("Integration — one-call file transfers and the recursive
         // An upload cut short leaves a partial file, and resuming sends the rest.
         const cut = async (name: string): Promise<void> => {
           const info = await initFileUpload(exec, cid, name, BigInt(bytes.length));
-          const socket = await dialFileTransfer(host, info.port, info.fileTransferKey);
-          await new Promise<void>((resolve) =>
-            socket.write(bytes.subarray(0, 40_000), () => resolve()),
-          );
-          socket.destroy();
+          const stream = await dialFileTransfer(host, info.port, info.fileTransferKey);
+          const writer = stream.writable.getWriter();
+          await writer.write(bytes.subarray(0, 40_000));
+          writer.releaseLock();
+          stream.close();
           await vi.waitFor(
             async () => expect((await getFileInfo(exec, cid, name)).size).toBe(40_000n),
             { timeout: 10_000, interval: 200 },
@@ -246,14 +247,15 @@ describe.skipIf(SKIP)("Integration — one-call file transfers and the recursive
             done();
           },
         });
+        const sink = fromNodeWritable(dest);
         await downloadFile(exec, cid, "/whole.bin", {
           ...route,
-          dest,
+          dest: sink,
           seekPosition: 99_000n,
         });
         await downloadFile(exec, cid, "/whole.bin", {
           ...route,
-          dest,
+          dest: sink,
           seekPosition: 99_990n,
         });
         expect(dest.writableEnded).toBe(false);
@@ -322,12 +324,19 @@ describe.skipIf(SKIP)("Integration — one-call file transfers and the recursive
         await new Promise<void>((resolve) => refused.listen(0, "127.0.0.1", resolve));
         const closedPort = (refused.address() as { port: number }).port;
         await new Promise((resolve) => refused.close(resolve));
-        const toClosedPort = (): Duplex => connect({ host: "127.0.0.1", port: closedPort });
+        const toClosedPort = async (): Promise<FileTransferStream> => {
+          const socket = connect({ host: "127.0.0.1", port: closedPort });
+          await new Promise<void>((resolve, reject) => {
+            socket.once("connect", resolve);
+            socket.once("error", reject);
+          });
+          return fromNodeSocket(socket);
+        };
         await expect(
           uploadFile(exec, cid, "/never.bin", Buffer.from("abc"), {
             ...route,
             host: HOST,
-            socketFactory: toClosedPort,
+            dialer: toClosedPort,
           }),
         ).rejects.toBeInstanceOf(FileTransferError);
         await vi.waitFor(async () => expect(await active()).toBe(0), {
@@ -340,7 +349,7 @@ describe.skipIf(SKIP)("Integration — one-call file transfers and the recursive
           downloadFile(exec, cid, "/dl.bin", {
             ...route,
             host: HOST,
-            socketFactory: toClosedPort,
+            dialer: toClosedPort,
           }),
         ).rejects.toBeInstanceOf(FileTransferError);
         await vi.waitFor(async () => expect(await active()).toBe(0), {

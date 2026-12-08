@@ -7,13 +7,7 @@ import {
   listChannelPermissions,
   listChannels,
 } from "./channels.js";
-import {
-  addAPIKey,
-  addQueryLogin,
-  listAPIKeys,
-  listQueryLogins,
-  setQueryLogin,
-} from "./credentials.js";
+import { addAPIKey, listAPIKeys } from "./credentials.js";
 import { createServer, createServerSnapshot, listServers } from "./instance.js";
 import {
   findClientDatabase,
@@ -32,13 +26,6 @@ import {
   listClientPermissions,
   listClients,
 } from "./clients.js";
-import {
-  getFileInfo,
-  initFileDownload,
-  initFileUpload,
-  listActiveTransfers,
-  listFiles,
-} from "./files.js";
 import {
   addPrivilegeKey,
   copyChannelGroup,
@@ -117,8 +104,6 @@ const lists: Record<string, (client: CommandExecutor) => Promise<readonly unknow
   findClientDatabase: (c) => findClientDatabase(c, "x"),
   findClientDatabaseByUID: (c) => findClientDatabaseByUID(c, "x"),
   listClientPermissions: (c) => listClientPermissions(c, cldbid),
-  listFiles: (c) => listFiles(c, cid, "/"),
-  listActiveTransfers: (c) => listActiveTransfers(c),
   listChannelGroups: (c) => listChannelGroups(c),
   listChannelGroupClients: (c) => listChannelGroupClients(c),
   listChannelGroupPermissions: (c) => listChannelGroupPermissions(c, asChannelGroupID(1n)),
@@ -136,7 +121,6 @@ const lists: Record<string, (client: CommandExecutor) => Promise<readonly unknow
   listServerGroupPermissions: (c) => listServerGroupPermissions(c, asServerGroupID(1n)),
   listTempPasswords: (c) => listTempPasswords(c),
   listAPIKeys: (c) => listAPIKeys(c),
-  listQueryLogins: (c) => listQueryLogins(c),
   listCustomProperties: (c) => listCustomProperties(c, cldbid),
   findCustomProperty: (c) => findCustomProperty(c, "x", "%"),
   findBans: (c) => findBans(c, { ip: "1.2.3.4" }),
@@ -190,9 +174,6 @@ const required: Record<string, (client: CommandExecutor) => Promise<unknown>> = 
   getClientNameByDBID: (c) => getClientNameByDBID(c, cldbid),
   getClientNameByUID: (c) => getClientNameByUID(c, asUID("x")),
   getClientDatabaseInfo: (c) => getClientDatabaseInfo(c, cldbid),
-  getFileInfo: (c) => getFileInfo(c, cid, "/a"),
-  initFileUpload: (c) => initFileUpload(c, cid, "/a", 3n),
-  initFileDownload: (c) => initFileDownload(c, cid, "/a"),
   createChannelGroup: (c) => createChannelGroup(c, "x", GroupType.Regular),
   copyChannelGroup: (c) =>
     copyChannelGroup(c, asChannelGroupID(1n), asChannelGroupID(0n), "x", GroupType.Regular),
@@ -210,8 +191,6 @@ const required: Record<string, (client: CommandExecutor) => Promise<unknown>> = 
   getConnectionInfo: (c) => getConnectionInfo(c),
   getServerIDByPort: (c) => getServerIDByPort(c, 9987),
   addAPIKey: (c) => addAPIKey(c, "read"),
-  addQueryLogin: (c) => addQueryLogin(c, "x"),
-  setQueryLogin: (c) => setQueryLogin(c, "x"),
   getOwnPermission: (c) => getOwnPermission(c, permission),
   getOwnPermissions: (c) => getOwnPermissions(c, [permission]),
   createServer: (c) => createServer(c, "x"),
@@ -224,15 +203,11 @@ const keyed = [
   "getClientUIDByID",
   "getClientDBIDByUID",
   "getClientNameByUID",
-  "initFileUpload",
-  "initFileDownload",
   "createChannelGroup",
   "createServerGroup",
   "addPrivilegeKey",
   "getServerIDByPort",
   "addAPIKey",
-  "addQueryLogin",
-  "setQueryLogin",
   "getOwnPermission",
   "getOwnPermissions",
   "createServer",

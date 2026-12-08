@@ -109,8 +109,6 @@ export interface ClientLeaveEvent {
    * The client's record as the voice client held it just before it left, so a
    * listener can name who left. Absent when the client never announced it, and
    * always absent on a ServerQuery client, which keeps no such record.
-   *
-   * @experimental New in 1.x and may change in a minor release.
    */
   readonly previous?: ClientEntry | undefined;
 }
@@ -291,8 +289,6 @@ export interface ChannelDeletedEvent extends Invoked {
    * live, and always absent on a ServerQuery client, which has no view. A
    * channel deleted with its children gives one event per child, children
    * first, each with its own record.
-   *
-   * @experimental New in 1.x and may change in a minor release.
    */
   readonly previous?: Channel | undefined;
 }

@@ -5,10 +5,6 @@
     "enabled": true,
     "reportFolder": "<projectFolder>/api/",
     "reportTempFolder": "<projectFolder>/node_modules/.cache/api-extractor/",
-    // The tables (ErrorCode, PermissionName, ...) are typed as typeof an
-    // unexported object; without this their members, the wire values, would
-    // be missing from the report.
-    "includeForgottenExports": true,
   },
   "docModel": { "enabled": false },
   "dtsRollup": { "enabled": false },
@@ -39,11 +35,9 @@
       // It only matters for generated documentation, which this does not make.
       "ae-unresolved-inheritdoc-reference": { "logLevel": "none", "addToApiReportFile": false },
 
-      // A public declaration that names a type the entry point does not
-      // export. It stays in the report, next to the declaration, where a
-      // review sees it; it does not fail the check, so that each one can be
-      // fixed on its own.
-      "ae-forgotten-export": { "logLevel": "none", "addToApiReportFile": true },
+      // Every type referenced by a public declaration must be exported by its
+      // entry point (or come from an external package such as `@honeybbq/teamspeak`).
+      "ae-forgotten-export": { "logLevel": "error", "addToApiReportFile": true },
     },
   },
 }

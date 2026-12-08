@@ -5,22 +5,6 @@
 ```ts
 
 // @public
-export interface ActiveTransfer {
-    readonly averageSpeed: number;
-    readonly clientFileTransferID: ClientFileTransferID;
-    readonly clientID: ClientID;
-    readonly currentSpeed: number;
-    readonly name: string;
-    readonly path: string;
-    readonly runtimeMs: number;
-    readonly sender: string;
-    readonly serverFileTransferID: ServerFileTransferID;
-    readonly size: bigint;
-    readonly sizeDone: bigint;
-    readonly status: number;
-}
-
-// @public
 export function addAPIKey(client: CommandExecutor, scope: APIKeyScope, options?: APIKeyOptions): Promise<APIKeyCreated>;
 
 // @public
@@ -64,9 +48,6 @@ export function addLog(client: CommandExecutor, level: LogLevel, message: string
 
 // @public
 export function addPrivilegeKey(client: CommandExecutor, key: PrivilegeKeyOptions, options?: CommandOptions): Promise<string>;
-
-// @public
-export function addQueryLogin(client: CommandExecutor, name: string, options?: QueryLoginAddOptions): Promise<QueryLoginCreated>;
 
 // @public
 export function addServerGroupPermission(client: CommandExecutor, sgid: ServerGroupID, permission: Permission, value: number, options?: ServerGroupPermissionOptions): Promise<void>;
@@ -159,9 +140,6 @@ export const asChannelUID: (v: string) => ChannelUID;
 export const asClientDBID: (v: bigint | number) => ClientDBID;
 
 // @public
-export const asClientFileTransferID: (v: number) => ClientFileTransferID;
-
-// @public
 export const asClientID: (v: number) => ClientID;
 
 // @public
@@ -172,9 +150,6 @@ export const asMessageID: (v: bigint | number) => MessageID;
 
 // @public
 export const asPermissionID: (v: number) => PermissionID;
-
-// @public
-export const asServerFileTransferID: (v: number) => ServerFileTransferID;
 
 // @public
 export const asServerGroupID: (v: bigint | number) => ServerGroupID;
@@ -658,11 +633,6 @@ export interface ClientEntry {
 }
 
 // @public
-export type ClientFileTransferID = number & {
-    readonly __brand: "ClientFileTransferID";
-};
-
-// @public
 export interface ClientFindOptions extends CommandOptions {
     readonly channelID?: boolean | undefined;
     readonly channelUID?: boolean | undefined;
@@ -971,7 +941,6 @@ export const CommandName: {
     readonly HostInfo: "hostinfo";
     readonly InstanceEdit: "instanceedit";
     readonly InstanceInfo: "instanceinfo";
-    readonly JoinStreamRequest: "joinstreamrequest";
     readonly LicenseSignMessage: "licensesignmessage";
     readonly LogAdd: "logadd";
     readonly Login: "login";
@@ -997,15 +966,6 @@ export const CommandName: {
     readonly QueryLoginDel: "querylogindel";
     readonly QueryLoginList: "queryloginlist";
     readonly Quit: "quit";
-    readonly RequestStreamInfo: "requeststreaminfo";
-    readonly RespondJoinStreamRequest: "respondjoinstreamrequest";
-    readonly S3FTDeleteFile: "s3ft_deletefile";
-    readonly S3FTDeleteFiles: "s3ft_deletefiles";
-    readonly S3FTGetPresignedURL: "s3ft_getpresignedurl";
-    readonly S3FTListFiles: "s3ft_list_files";
-    readonly S3FTRenameFile: "s3ft_renamefile";
-    readonly S3FTRenameFiles: "s3ft_renamefiles";
-    readonly S3FTUploadDoneNotification: "s3ft_upload_done_notification";
     readonly SendTextMessage: "sendtextmessage";
     readonly ServerCreate: "servercreate";
     readonly ServerDelete: "serverdelete";
@@ -1040,10 +1000,7 @@ export const CommandName: {
     readonly ServerTempPasswordDel: "servertemppassworddel";
     readonly ServerTempPasswordList: "servertemppasswordlist";
     readonly SetClientChannelGroup: "setclientchannelgroup";
-    readonly SetupStream: "setupstream";
     readonly SetConnectionInfo: "setconnectioninfo";
-    readonly StopStream: "stopstream";
-    readonly StreamSignaling: "streamsignaling";
     readonly TokenAdd: "tokenadd";
     readonly TokenDelete: "tokendelete";
     readonly TokenList: "tokenlist";
@@ -1126,9 +1083,6 @@ export function createChannel(client: CommandExecutor, channel: ChannelCreateOpt
 export function createChannelGroup(client: CommandExecutor, name: string, type: GroupType, options?: CommandOptions): Promise<ChannelGroupID>;
 
 // @public
-export function createDirectory(client: CommandExecutor, cid: ChannelID, dirname: string, options?: FileOptions): Promise<void>;
-
-// @public
 export function createServer(client: CommandExecutor, name: string, settings?: ServerSettings, options?: CommandOptions): Promise<ServerCreated>;
 
 // @public
@@ -1203,16 +1157,10 @@ export function deleteComplaint(client: CommandExecutor, targetDatabaseID: Clien
 export function deleteCustomProperty(client: CommandExecutor, cldbid: ClientDBID, ident: string, options?: CommandOptions): Promise<void>;
 
 // @public
-export function deleteFile(client: CommandExecutor, cid: ChannelID, paths: string | readonly string[], options?: FileOptions): Promise<void>;
-
-// @public
 export function deleteMessage(client: CommandExecutor, messageID: MessageID, options?: CommandOptions): Promise<void>;
 
 // @public
 export function deletePrivilegeKey(client: CommandExecutor, token: string, options?: CommandOptions): Promise<void>;
-
-// @public
-export function deleteQueryLogin(client: CommandExecutor, databaseID: ClientDBID, options?: CommandOptions): Promise<void>;
 
 // @public
 export function deleteServer(client: CommandExecutor, sid: ServerID, options?: ServerDeleteOptions): Promise<void>;
@@ -1474,74 +1422,6 @@ function escape_2(s: string): string;
 export { escape_2 as escape }
 
 // @public
-export interface FileDownloadInfo {
-    readonly clientFileTransferID: ClientFileTransferID;
-    readonly fileTransferKey: string;
-    readonly port: number;
-    readonly seekPosition: bigint;
-    readonly serverFileTransferID: ServerFileTransferID;
-    readonly size: bigint;
-}
-
-// @public
-export interface FileDownloadOptions extends CommandOptions {
-    readonly password?: string | undefined;
-    readonly seekPosition?: bigint | undefined;
-}
-
-// @public
-export interface FileEntry {
-    readonly isDirectory: boolean;
-    readonly modifiedAt: Date | undefined;
-    readonly name: string;
-    readonly size: bigint;
-}
-
-// @public
-export interface FileOptions extends CommandOptions {
-    readonly password?: string | undefined;
-}
-
-// @public
-export interface FileRenameOptions extends CommandOptions {
-    readonly password?: string | undefined;
-    readonly targetChannelID?: ChannelID | undefined;
-    readonly targetChannelPassword?: string | undefined;
-}
-
-// @public
-export interface FileTransferStopOptions extends CommandOptions {
-    readonly removePartialFile?: boolean | undefined;
-}
-
-// @public
-export interface FileTreeEntry extends FileEntry {
-    readonly path: string;
-}
-
-// @public
-export interface FileTreeOptions extends FileOptions {
-    readonly maxDepth?: number | undefined;
-}
-
-// @public
-export interface FileUploadInfo {
-    readonly clientFileTransferID: ClientFileTransferID;
-    readonly fileTransferKey: string;
-    readonly port: number;
-    readonly seekPosition: bigint;
-    readonly serverFileTransferID: ServerFileTransferID;
-    readonly size: bigint;
-}
-
-// @public
-export interface FileUploadOptions extends CommandOptions {
-    readonly overwrite?: boolean | undefined;
-    readonly password?: string | undefined;
-    readonly resume?: boolean | undefined;
-}
-
-// @public
 export function findBans(client: CommandExecutor, criteria: BanCriteria, options?: CommandOptions): Promise<BanEntry[]>;
 
 // @public
@@ -1606,9 +1486,6 @@ export function getClientUIDInfoByID(client: CommandExecutor, clid: ClientID, op
 
 // @public
 export function getConnectionInfo(client: CommandExecutor, options?: CommandOptions): Promise<ServerConnectionInfo>;
-
-// @public
-export function getFileInfo(client: CommandExecutor, cid: ChannelID, path: string, options?: FileOptions): Promise<FileEntry>;
 
 // @public
 export function getHostInfo(client: CommandExecutor, options?: CommandOptions): Promise<Readonly<Record<string, string>>>;
@@ -1707,12 +1584,6 @@ export type IconID = number & {
 export function iconIDOf(data: Uint8Array): IconID;
 
 // @public
-export function initFileDownload(client: CommandExecutor, cid: ChannelID, path: string, options?: FileDownloadOptions): Promise<FileDownloadInfo>;
-
-// @public
-export function initFileUpload(client: CommandExecutor, cid: ChannelID, path: string, size: bigint, options?: FileUploadOptions): Promise<FileUploadInfo>;
-
-// @public
 export type InstanceSettings = {
     readonly [K in Extract<PropertyName, `serverinstance_${string}`>]?: PropertyValue | undefined;
 } & {
@@ -1763,9 +1634,6 @@ export interface LineOptions {
 export type LineSender = (line: CommandLine, options: LineOptions) => Promise<Array<Record<string, string>>>;
 
 // @public
-export function listActiveTransfers(client: CommandExecutor, options?: CommandOptions): Promise<ActiveTransfer[]>;
-
-// @public
 export function listAPIKeys(client: CommandExecutor, options?: APIKeyListOptions): Promise<APIKey[]>;
 
 // @public
@@ -1811,12 +1679,6 @@ export function listCustomProperties(client: CommandExecutor, cldbid: ClientDBID
 export type Listener<M, K extends keyof M> = M[K] extends void ? () => void : (payload: M[K]) => void;
 
 // @public
-export function listFiles(client: CommandExecutor, cid: ChannelID, path: string, options?: FileOptions): Promise<FileEntry[]>;
-
-// @public
-export function listFilesRecursive(client: CommandExecutor, cid: ChannelID, path: string, options?: FileTreeOptions): Promise<FileTreeEntry[]>;
-
-// @public
 export function listMessages(client: CommandExecutor, options?: CommandOptions): Promise<OfflineMessage[]>;
 
 // @public
@@ -1824,9 +1686,6 @@ export function listPermissions(client: CommandExecutor, options?: CommandOption
 
 // @public
 export function listPrivilegeKeys(client: CommandExecutor, options?: CommandOptions): Promise<PrivilegeKey[]>;
-
-// @public
-export function listQueryLogins(client: CommandExecutor, options?: QueryLoginListOptions): Promise<QueryLogin[]>;
 
 // @public
 export function listServerGroupClients(client: CommandExecutor, sgid: ServerGroupID, options?: ServerGroupClientListOptions): Promise<ServerGroupMember[]>;
@@ -1966,7 +1825,6 @@ export const NotificationName: {
     readonly FileList: "notifyfilelist";
     readonly FileListFinished: "notifyfilelistfinished";
     readonly FileTransferList: "notifyfiletransferlist";
-    readonly JoinStreamRequest: "notifyjoinstreamrequest";
     readonly Message: "notifymessage";
     readonly MessageList: "notifymessagelist";
     readonly PermFind: "notifypermfind";
@@ -1974,13 +1832,7 @@ export const NotificationName: {
     readonly PermOverview: "notifypermoverview";
     readonly PermGet: "notifypermget";
     readonly PluginCmd: "notifyplugincmd";
-    readonly PresignedURLs: "notify_presigned_urls";
-    readonly S3FTDelete: "notify_s3ft_delete";
-    readonly S3FTFileList: "notify_s3ft_file_list";
-    readonly S3FTRename: "notify_s3ft_rename";
-    readonly S3FTUploadDone: "notify_s3ft_upload_done";
     readonly ServerConnectionInfo: "notifyserverconnectioninfo";
-    readonly RespondJoinStreamRequest: "notifyrespondjoinstreamrequest";
     readonly ServerEdited: "notifyserveredited";
     readonly ServerGroupClientAdded: "notifyservergroupclientadded";
     readonly ServerGroupClientDeleted: "notifyservergroupclientdeleted";
@@ -1994,12 +1846,6 @@ export const NotificationName: {
     readonly StartDownload: "notifystartdownload";
     readonly StartUpload: "notifystartupload";
     readonly StatusFileTransfer: "notifystatusfiletransfer";
-    readonly StreamClientJoined: "notifystreamclientjoined";
-    readonly StreamClientLeft: "notifystreamclientleft";
-    readonly StreamInfo: "notifystreaminfo";
-    readonly StreamSignaling: "notifystreamsignaling";
-    readonly StreamStarted: "notifystreamstarted";
-    readonly StreamStopped: "notifystreamstopped";
     readonly TextMessage: "notifytextmessage";
     readonly TokenAdd: "notifytokenadd";
     readonly TokenList: "notifytokenlist";
@@ -2909,30 +2755,6 @@ export type PropertyName = (typeof PropertyName)[keyof typeof PropertyName];
 export type PropertyValue = string | number | bigint | boolean;
 
 // @public
-export interface QueryLogin {
-    readonly databaseID: ClientDBID;
-    readonly name: string;
-    readonly serverID: ServerID;
-}
-
-// @public
-export interface QueryLoginAddOptions extends CommandOptions {
-    readonly databaseID?: ClientDBID | undefined;
-}
-
-// @public
-export interface QueryLoginCreated extends QueryLogin {
-    readonly password: string;
-}
-
-// @public
-export interface QueryLoginListOptions extends CommandOptions {
-    readonly limit?: number | undefined;
-    readonly pattern?: string | undefined;
-    readonly start?: number | undefined;
-}
-
-// @public
 export const Reason: {
     readonly None: 0;
     readonly Moved: 1;
@@ -2960,22 +2782,13 @@ export interface ReconnectOptions {
 }
 
 // @public
-export function removeAvatar(client: CommandExecutor, options?: CommandOptions): Promise<boolean>;
-
-// @public
 export function removeClientFromServerGroup(client: CommandExecutor, sgid: ServerGroupID, cldbid: ClientDBID, options?: CommandOptions): Promise<void>;
 
 // @public
 export function removeClientsFromServerGroup(client: CommandExecutor, sgid: ServerGroupID, databaseIDs: readonly ClientDBID[], options?: BatchOptions): Promise<void>;
 
 // @public
-export function removeIcon(client: CommandExecutor, id: IconID, options?: CommandOptions): Promise<void>;
-
-// @public
 export function renameChannelGroup(client: CommandExecutor, cgid: ChannelGroupID, name: string, options?: CommandOptions): Promise<void>;
-
-// @public
-export function renameFile(client: CommandExecutor, cid: ChannelID, oldName: string, newName: string, options?: FileRenameOptions): Promise<void>;
 
 // @public
 export function renameServerGroup(client: CommandExecutor, sgid: ServerGroupID, name: string, options?: CommandOptions): Promise<void>;
@@ -3093,11 +2906,6 @@ export type ServerFamily = (typeof ServerFamily)[keyof typeof ServerFamily];
 
 // @public
 export function serverFamilyForVersion(version: string): ServerFamily;
-
-// @public
-export type ServerFileTransferID = number & {
-    readonly __brand: "ServerFileTransferID";
-};
 
 // @public
 export interface ServerGroup {
@@ -3222,9 +3030,6 @@ export function setClientIcon(client: CommandExecutor, cldbid: ClientDBID, icon:
 export function setCustomProperty(client: CommandExecutor, cldbid: ClientDBID, ident: string, value: string, options?: CommandOptions): Promise<void>;
 
 // @public
-export function setQueryLogin(client: CommandExecutor, name: string, options?: CommandOptions): Promise<string>;
-
-// @public
 export function setServerGroupIcon(client: CommandExecutor, sgid: ServerGroupID, icon: IconID | undefined, options?: CommandOptions): Promise<void>;
 
 // @public
@@ -3232,9 +3037,6 @@ export function setServerIcon(client: CommandExecutor, icon: IconID | undefined,
 
 // @public
 export function startServer(client: CommandExecutor, sid: ServerID, options?: CommandOptions): Promise<void>;
-
-// @public
-export function stopFileTransfer(client: CommandExecutor, serverFileTransferID: ServerFileTransferID, options?: FileTransferStopOptions): Promise<void>;
 
 // @public
 export function stopInstance(client: CommandExecutor, options?: ServerStopOptions): Promise<void>;

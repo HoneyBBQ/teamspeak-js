@@ -9,8 +9,7 @@
 import type { ByteSink, ByteSource } from "@honeybbq/teamspeak";
 import { FileTransferError } from "./errors.js";
 import type { FileDownloadInfo, FileUploadInfo } from "./ids.js";
-// Wave 3: switch to "#file-dialer"
-import { defaultFileTransferDialer } from "./node-dialer.js";
+import { defaultFileTransferDialer } from "#file-dialer";
 import { FileTransferStage } from "./types.js";
 import type { FileTransferOptions, FileTransferStream, FileTransferTrace } from "./types.js";
 import { abortable, callHook, formatHostPort, isReadableStream } from "./util.js";

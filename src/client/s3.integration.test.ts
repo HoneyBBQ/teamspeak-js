@@ -26,42 +26,38 @@ import {
   asChannelID,
   createChannel,
   deleteChannel,
-  deleteFile,
   iconIDOf,
-  listFiles,
   listServerGroups,
   permissionByName,
   ServerExtension,
 } from "@honeybbq/teamspeak";
-import type { ChannelID } from "@honeybbq/teamspeak";
-import { Client } from "./client.js";
-import { generateIdentitySync } from "./crypto/identity.js";
-import { S3TransferError, S3UnsupportedError } from "./errors.js";
-import { uploadFile } from "./api/files.js";
+import type { ChannelID, NotificationEvent } from "@honeybbq/teamspeak";
+import { deleteFile, listFiles, uploadFile } from "@honeybbq/teamspeak/file/classic";
 import {
+  S3TransferError,
+  S3UnsupportedError,
   completeS3FileUpload,
   deleteS3File,
+  downloadS3Avatar,
   downloadS3File,
+  downloadS3Icon,
   initS3FileDownload,
   initS3FileUpload,
   listS3Files,
-  renameS3File,
-  renameS3Files,
-  uploadS3File,
-  uploadS3FileData,
-} from "./api/s3.js";
-import {
-  downloadS3Avatar,
-  downloadS3Icon,
   removeS3Avatar,
   removeS3Icon,
+  renameS3File,
+  renameS3Files,
   s3AvatarPath,
   s3IconPath,
   uploadS3Avatar,
+  uploadS3File,
+  uploadS3FileData,
   uploadS3Icon,
-} from "./api/s3-avatars.js";
-import { QueryClient } from "../query/client.js";
-import type { NotificationEvent } from "@honeybbq/teamspeak";
+} from "@honeybbq/teamspeak/file/s3";
+import { QueryClient, webQuery } from "@honeybbq/teamspeak/query";
+import { Client } from "./client.js";
+import { generateIdentitySync } from "./crypto/identity.js";
 import type { EventMap } from "./types.js";
 
 const S3_ADDR = process.env["TEAMSPEAK_S3_ADDR"];
@@ -113,11 +109,10 @@ const connectS3 = (nickname: string, privilegeKey = ""): Promise<Client> =>
 /** An administrator over a lab's WebQuery. */
 async function labAdmin(prefix: string): Promise<QueryClient> {
   const query = new QueryClient({
-    transport: {
-      kind: "web",
+    transport: webQuery({
       url: process.env[`${prefix}_QUERY_URL`] ?? "",
       apiKey: process.env[`${prefix}_QUERY_API_KEY`] ?? "",
-    },
+    }),
     server: { id: 1 },
   });
   await query.connect();
@@ -450,11 +445,10 @@ describe.skipIf(!S3_ADDR)("S3 file transfer — live", () => {
 
     beforeAll(async () => {
       query = new QueryClient({
-        transport: {
-          kind: "web",
+        transport: webQuery({
           url: process.env["TEAMSPEAK_S3_QUERY_URL"] ?? "",
           apiKey: process.env["TEAMSPEAK_S3_QUERY_API_KEY"] ?? "",
-        },
+        }),
         server: { id: 1 },
       });
       await query.connect();

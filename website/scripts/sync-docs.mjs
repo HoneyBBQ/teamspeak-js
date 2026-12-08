@@ -67,7 +67,24 @@ const MODULES = [
     slug: "client",
     sourcePath: "src/client/index.ts",
     description:
-      "Encrypted UDP voice Client, immutable Identity, SRV/TSDNS Resolver, classic TCP & TeamSpeak 6 S3 file transfers, ServerView, and diagnostics.",
+      "Encrypted UDP voice Client, immutable Identity, SRV/TSDNS Resolver, ServerView, and diagnostics.",
+  },
+  {
+    name: "@honeybbq/teamspeak/file/classic",
+    sidebarLabel: "./file/classic",
+    slug: "file-classic",
+    sourcePath: "src/file/classic/index.ts",
+    description:
+      "Classic TCP (port 30033) file transfers, directory management, Web Streams data plane, channel-0 avatars/icons, and FileTransfer handle.",
+  },
+  {
+    name: "@honeybbq/teamspeak/file/s3",
+    sidebarLabel: "./file/s3",
+    slug: "file-s3",
+    status: "experimental",
+    sourcePath: "src/file/s3/index.ts",
+    description:
+      "TeamSpeak 6 S3 presigned HTTPS file transfers, channel-0 S3 avatars/icons, and S3Files handle (zero node:* imports).",
   },
   {
     name: "@honeybbq/teamspeak/stream",
@@ -295,12 +312,14 @@ npm install ssh2
 
 ## Entry Points
 
-\`@honeybbq/teamspeak\` is organized into five focused subpath exports so each runtime imports only the protocol surface and error classes it uses:
+\`@honeybbq/teamspeak\` is organized into seven focused subpath exports so each runtime imports only the protocol surface and error classes it uses:
 
 | Import | What it exports | Stability | Guide / Reference |
 | :--- | :--- | :--- | :--- |
 | \`@honeybbq/teamspeak\` | Shared command vocabulary, branded IDs (\`ChannelID\`, \`ClientID\`, ...), \`ErrorCode\`, permissions, and event types | Stable | [Core API](/docs/api/core) · [Design](/docs/design) |
-| \`@honeybbq/teamspeak/client\` | UDP voice \`Client\`, immutable \`Identity\`, SRV/TSDNS \`Resolver\`, classic & S3 file transfers, diagnostics | Stable | [Guide](/docs/guide) · [Client API](/docs/api/client) |
+| \`@honeybbq/teamspeak/client\` | UDP voice \`Client\`, immutable \`Identity\`, SRV/TSDNS \`Resolver\`, \`ServerView\`, and diagnostics | Stable | [Guide](/docs/guide) · [Client API](/docs/api/client) |
+| \`@honeybbq/teamspeak/file/classic\` | Classic TCP (\`30033\`) file transfers, channel-0 avatars/icons, Web Streams data plane, and \`FileTransfer\` handle | Stable | [Classic File API](/docs/api/file-classic) |
+| \`@honeybbq/teamspeak/file/s3\` | TeamSpeak 6 S3 presigned HTTPS file transfers, channel-0 S3 avatars/icons, and \`S3Files\` handle | \`@experimental\` | [S3 File API](/docs/api/file-s3) |
 | \`@honeybbq/teamspeak/stream\` | TeamSpeak 6 P2P screen-share signalling (\`Streams\`, \`PublishedStream\`, \`StreamView\`); WebRTC-stack agnostic | \`@experimental\` | [Streams](/docs/streams) · [Stream API](/docs/api/stream) |
 | \`@honeybbq/teamspeak/query\` | \`QueryClient\` over raw TCP (\`10011\`), SSH (\`10022\`), or HTTP/HTTPS WebQuery (\`10080\`/\`10443\`) | \`@experimental\` | [ServerQuery](/docs/serverquery) · [Query API](/docs/api/query) |
 | \`@honeybbq/teamspeak/versions\` | Signed client version descriptors (\`platform\`, \`version\`, Ed25519 \`sign\`) accepted by TS3 and TS6 servers | Stable | [Versions API](/docs/api/versions) |
@@ -674,12 +693,14 @@ for (const modMeta of MODULES) {
 }
 
 const apiOverviewBody = `
-\`@honeybbq/teamspeak\` is organized into **five focused ESM entry points**. Shared typed commands, branded IDs, and base error classes live at the root entry point, while protocol-specific clients and signalling live in dedicated subpaths so each runtime only pulls in what it uses.
+\`@honeybbq/teamspeak\` is organized into **seven focused ESM entry points**. Shared typed commands, branded IDs, and base error classes live at the root entry point, while protocol-specific clients, file transfers, and signalling live in dedicated subpaths so each runtime only pulls in what it uses.
 
 | Entry Point | Stability | Exports | Description |
 | :--- | :--- | :--- | :--- |
 | [\`@honeybbq/teamspeak\`](/docs/api/core) | Stable | ${moduleCounts.get("core")} symbols | Shared command functions, branded IDs (\`ChannelID\`, \`ClientID\`, ...), \`ErrorCode\`, \`TeamspeakError\`, permissions, middleware, and \`ChannelTree\`. |
-| [\`@honeybbq/teamspeak/client\`](/docs/api/client) | Stable *(S3 & View \`@experimental\`)* | ${moduleCounts.get("client")} symbols | Voice protocol \`Client\`, \`Identity\`, SRV/TSDNS \`Resolver\`, classic TCP & S3 file transfers, \`ServerView\`, and \`diagnostics_channel\` tracing. |
+| [\`@honeybbq/teamspeak/client\`](/docs/api/client) | Stable | ${moduleCounts.get("client")} symbols | Voice protocol \`Client\`, \`Identity\`, SRV/TSDNS \`Resolver\`, \`ServerView\`, and \`diagnostics_channel\` tracing. |
+| [\`@honeybbq/teamspeak/file/classic\`](/docs/api/file-classic) | Stable | ${moduleCounts.get("file-classic")} symbols | Classic TCP (\`30033\`) file transfers, channel-0 avatars/icons, Web Streams data plane, and \`FileTransfer\`. |
+| [\`@honeybbq/teamspeak/file/s3\`](/docs/api/file-s3) | \`@experimental\` | ${moduleCounts.get("file-s3")} symbols | TeamSpeak 6 S3 presigned HTTPS file transfers, channel-0 S3 avatars/icons, and \`S3Files\`. |
 | [\`@honeybbq/teamspeak/stream\`](/docs/api/stream) | \`@experimental\` | ${moduleCounts.get("stream")} symbols | TeamSpeak 6 P2P WebRTC screen-share signalling: \`Streams\`, \`PublishedStream\`, \`StreamView\`, \`IncomingJoinRequest\`, and stream errors. |
 | [\`@honeybbq/teamspeak/query\`](/docs/api/query) | \`@experimental\` | ${moduleCounts.get("query")} symbols | \`QueryClient\` administration over raw TCP (\`10011\`), SSH (\`10022\`), and HTTP/HTTPS WebQuery (\`10080\`/\`10443\`). |
 | [\`@honeybbq/teamspeak/versions\`](/docs/api/versions) | Stable | ${moduleCounts.get("versions").toLocaleString()} symbols | Signed official \`ClientVersion\` descriptors (\`Windows_*\`, \`Linux_*\`, \`macOS_*\`, \`Android_*\`, \`iOS_*\`) accepted by TS3 & TS6 servers. |
@@ -690,14 +711,20 @@ const apiOverviewBody = `
 // Core commands, branded IDs & error codes
 import { Codec, ErrorCode, sendChannelMessage, moveClient } from "@honeybbq/teamspeak";
 
-// Voice protocol client, identity & file transfers
-import { Client, generateIdentity, uploadFile, uploadS3File } from "@honeybbq/teamspeak/client";
+// Voice protocol client, identity & view
+import { Client, generateIdentity } from "@honeybbq/teamspeak/client";
+
+// Classic TCP file transfers & channel-0 avatars/icons
+import { FileTransfer, uploadFile } from "@honeybbq/teamspeak/file/classic";
+
+// TeamSpeak 6 S3 presigned file transfers (@experimental)
+import { S3Files, uploadS3File } from "@honeybbq/teamspeak/file/s3";
 
 // TeamSpeak 6 screen share (@experimental)
 import { Streams } from "@honeybbq/teamspeak/stream";
 
 // ServerQuery over TCP, SSH, or WebQuery (@experimental)
-import { QueryClient } from "@honeybbq/teamspeak/query";
+import { QueryClient, webQuery } from "@honeybbq/teamspeak/query";
 
 // Signed client version descriptors
 import { Linux_6_0_0_beta3 } from "@honeybbq/teamspeak/versions";
@@ -710,7 +737,7 @@ writeMdx(
     title: "API Reference",
     sidebarTitle: "Overview",
     description:
-      "Complete TypeScript API reference across all five @honeybbq/teamspeak entry points.",
+      "Complete TypeScript API reference across all seven @honeybbq/teamspeak entry points.",
     sourcePath: "package.json",
   },
   apiOverviewBody,
@@ -780,13 +807,6 @@ ${platformRows}
     summarySectionLines.push(
       `<Callout type="warn" title="Experimental Entry Point">`,
       `  All exports in \`${modMeta.name}\` carry \`@experimental\` in 1.0 and may be refined in minor releases.`,
-      `</Callout>`,
-      "",
-    );
-  } else if (modMeta.slug === "client") {
-    summarySectionLines.push(
-      `<Callout type="info" title="Experimental Symbols Inside Stable Entry Point">`,
-      `  Core voice, identity, resolver, and classic TCP file-transfer APIs in \`@honeybbq/teamspeak/client\` are **Stable**. TeamSpeak 6 S3 file-transfer helpers (\`*S3*\`) and \`ServerView\` carry \`@experimental\` badges below.`,
       `</Callout>`,
       "",
     );
@@ -897,6 +917,8 @@ writeJson("meta.json", {
     "api/index",
     "api/core",
     "api/client",
+    "api/file-classic",
+    "api/file-s3",
     "api/stream",
     "api/query",
     "api/versions",

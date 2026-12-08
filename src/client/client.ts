@@ -54,7 +54,6 @@ import {
   parseServerError,
   resolveBackoffPolicy,
 } from "../core/internal.js";
-import { uploadFileData, downloadFileData, type FileTransferOptions } from "./transfer.js";
 import { buildSetConnectionInfo } from "./connection-info.js";
 import { buildEventChain } from "./events.js";
 import { processInit1 } from "./handshake/crypt-handshake.js";
@@ -83,22 +82,15 @@ import {
   parseUint16,
 } from "../core/internal.js";
 import { splitCommandRows, sleep } from "../core/internal.js";
-import type { FileUploadInfo, FileDownloadInfo } from "@honeybbq/teamspeak";
 import { CommandTimeoutError, NotConnectedError } from "@honeybbq/teamspeak";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { getVoiceResponse, responseSpec } from "../core/internal.js";
 import type { ResponseSpec } from "../core/internal.js";
-import type { Readable, Writable } from "node:stream";
-import type {
-  SocketFactory,
-  FileTransferSocketFactory,
-  EventIterator,
-  RoundTripEstimate,
-} from "./types.js";
+import type { SocketFactory, EventIterator, RoundTripEstimate } from "./types.js";
 import { unknownServerCapabilities, type ServerCapabilities } from "./capabilities.js";
 import { joinHostPort, parseConnectAddress, splitHostPort } from "./address.js";
 import { commandChannel, incomingChannel, type CommandTrace } from "./diagnostics.js";
-import { defaultShouldRetry } from "./reconnect.js";
+import { defaultClientShouldRetry } from "./reconnect.js";
 import { ViewStore, type ServerView } from "./view.js";
 
 /**
@@ -410,10 +402,11 @@ export class Client implements CommandExecutor, AsyncDisposable {
 
   #identity: Identity;
   #addr: string;
+  /** Bare peer host (no port, no IPv6 brackets) resolved for the active connection. */
+  #remoteHost: string | undefined;
   #resolver: AddrResolver;
   #clientInitOptions: ClientInitOptions;
   #socketFactory: SocketFactory | undefined;
-  #fileTransferSocketFactory: FileTransferSocketFactory | undefined;
   /** A copy of the caller's trace, so changing theirs later changes nothing. */
   #trace: ClientTrace | undefined;
   /** The session in progress, for its `sessionEnd`; cleared when that has been reported. */
@@ -503,7 +496,6 @@ export class Client implements CommandExecutor, AsyncDisposable {
     this.#resolver = options.resolver ?? new Resolver({ nicknameLookup: options.nicknameLookup });
     this.#clientInitOptions = normalizeClientInitOptions(options);
     this.#socketFactory = options.socketFactory;
-    this.#fileTransferSocketFactory = options.fileTransferSocketFactory;
     // Refused here, not when the loop first runs: a bad policy would flood.
     if (options.reconnect !== undefined) resolveBackoffPolicy(options.reconnect);
     this.#reconnectOptions = options.reconnect;
@@ -590,8 +582,6 @@ export class Client implements CommandExecutor, AsyncDisposable {
    * What this client knows of the server: the channel tree, the clients it
    * has been told about, and itself. Always there, and `"empty"` until the
    * first `connect()`.
-   *
-   * @experimental New in 1.x and may change in a minor release.
    */
   get view(): ServerView {
     return this.#viewStore.view;
@@ -723,6 +713,7 @@ export class Client implements CommandExecutor, AsyncDisposable {
         const resolution = await this.#resolveAddr(attempt.signal);
         const targetAddr = resolution.target;
         trace.target = targetAddr;
+        this.#remoteHost = splitHostPort(targetAddr).host || undefined;
         if (!attempt.settled) {
           this.#callHook(this.#trace?.resolveDone, () => ({
             attempt: trace.attempt,
@@ -1333,12 +1324,24 @@ export class Client implements CommandExecutor, AsyncDisposable {
   }
 
   /**
-   * The host this client connects to, as it was given, without the port: where
-   * the file transfer port is, for `uploadFileData` and the avatar and icon
-   * helpers.
+   * The server address as passed to the `Client` constructor (for example a
+   * hostname, `host:port`, bracketed IPv6 literal, or TeamSpeak nickname).
    */
-  get host(): string {
-    return splitHostPort(this.#addr).host;
+  get address(): string {
+    return this.#addr;
+  }
+
+  /**
+   * The resolved bare host of the currently connected peer (without port or
+   * IPv6 brackets — e.g. `"127.0.0.1"`, `"::1"`, or `"node4.hoster.net"`),
+   * or `undefined` when disconnected.
+   *
+   * Reflects the target `connect()` actually dialed after SRV, TSDNS, or
+   * custom resolver redirection, so classic file transfers in
+   * `@honeybbq/teamspeak/file/classic` reach the right host.
+   */
+  get remoteHost(): string | undefined {
+    return this.#status === ClientStatus.Connected ? this.#remoteHost : undefined;
   }
 
   /** The channel this client is in, as it last learned; 0 before connecting. */
@@ -1419,40 +1422,6 @@ export class Client implements CommandExecutor, AsyncDisposable {
     const _options = options;
     if (!this.#canSend(false)) throw new NotConnectedError();
     this.#handler.sendVoicePacket(data, codec);
-  }
-
-  // ---- File Transfer -------------------------------------------------------
-
-  /**
-   * Upload `data` over a negotiated transfer, through the client's
-   * `fileTransferSocketFactory` if it has one.
-   */
-  uploadFileData(
-    host: string,
-    info: FileUploadInfo,
-    data: Readable,
-    options: Pick<FileTransferOptions, "signal" | "trace" | "idleTimeoutMs"> = {},
-  ): Promise<void> {
-    return uploadFileData(host, info, data, {
-      ...options,
-      socketFactory: this.#fileTransferSocketFactory,
-    });
-  }
-
-  /**
-   * Download a negotiated transfer into `dest`, through the client's
-   * `fileTransferSocketFactory` if it has one.
-   */
-  downloadFileData(
-    host: string,
-    info: FileDownloadInfo,
-    dest: Writable,
-    options: Pick<FileTransferOptions, "signal" | "trace" | "idleTimeoutMs"> = {},
-  ): Promise<void> {
-    return downloadFileData(host, info, dest, {
-      ...options,
-      socketFactory: this.#fileTransferSocketFactory,
-    });
   }
 
   // ---- Internal (package-visible) ------------------------------------------
@@ -1565,6 +1534,7 @@ export class Client implements CommandExecutor, AsyncDisposable {
 
   /** Report the end of the session in progress, once. */
   #endSession(error: unknown): void {
+    this.#remoteHost = undefined;
     this.#viewStore.end(error);
     // Report the voice this session dropped now, not after it ended.
     this.#reportVoiceDrops(performance.now());
@@ -1619,6 +1589,7 @@ export class Client implements CommandExecutor, AsyncDisposable {
     this.#down.abort(new NotConnectedError());
     this.#down = new AbortController();
     this.#viewStore.reset();
+    this.#remoteHost = undefined;
     this.#clid = 0;
     this.#capabilities = unknownServerCapabilities();
   }
@@ -2284,7 +2255,7 @@ export class Client implements CommandExecutor, AsyncDisposable {
     let retry: boolean;
     let threw = false;
     try {
-      retry = (options.shouldRetry ?? defaultShouldRetry)(err, attempt);
+      retry = (options.shouldRetry ?? defaultClientShouldRetry)(err, attempt);
     } catch (error) {
       this.#logger.error("shouldRetry threw; not reconnecting", {
         error: String(error),
@@ -2409,6 +2380,7 @@ export class Client implements CommandExecutor, AsyncDisposable {
    */
   #failConnection(error: unknown): void {
     if (this.#status === ClientStatus.Connected) return;
+    this.#remoteHost = undefined;
     this.#attempt.reject(error);
     this.#viewStore.end(error);
 
