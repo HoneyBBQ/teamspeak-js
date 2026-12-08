@@ -65,7 +65,6 @@ import {
   asChannelID,
   asClientDBID,
   asClientID,
-  asServerFileTransferID,
   asServerGroupID,
   asUID,
   banClient,
@@ -73,7 +72,6 @@ import {
   copyServerGroup,
   createChannel,
   createChannelGroup,
-  createDirectory,
   createServerGroup,
   deleteAllBans,
   deleteAllComplaints,
@@ -86,7 +84,6 @@ import {
   deleteClientDatabase,
   deleteClientPermission,
   deleteComplaint,
-  deleteFile,
   deleteMessage,
   deletePrivilegeKey,
   deleteServerGroup,
@@ -101,6 +98,7 @@ import {
   findClientDatabase,
   findClients,
   findPermission,
+  fromNodeWritable,
   getChannelInfo,
   getClientDBIDByUID,
   getClientDatabaseInfo,
@@ -110,7 +108,6 @@ import {
   getClientNameByUID,
   getClientUIDByID,
   getConnectionInfo,
-  getFileInfo,
   getHostInfo,
   getInstanceInfo,
   getMessage,
@@ -120,11 +117,8 @@ import {
   getServerIDByPort,
   getServerInfo,
   getVersion,
-  initFileDownload,
-  initFileUpload,
   iterateClientDatabase,
   kickClient,
-  listActiveTransfers,
   listBans,
   listBindings,
   listChannelClientPermissions,
@@ -137,7 +131,6 @@ import {
   listClientPermissions,
   listClients,
   listComplaints,
-  listFiles,
   listMessages,
   listPermissions,
   listPrivilegeKeys,
@@ -151,19 +144,31 @@ import {
   pokeClient,
   removeClientFromServerGroup,
   renameChannelGroup,
-  renameFile,
   renameServerGroup,
   sendChannelMessage,
   sendPrivateMessage,
   sendServerMessage,
   setClientChannelGroup,
-  stopFileTransfer,
   updateClient,
   updateMessageFlag,
   usePrivilegeKey,
   viewLog,
   whoAmI,
 } from "../src/core/index.js";
+import {
+  asServerFileTransferID,
+  createDirectory,
+  deleteFile,
+  downloadFileData,
+  getFileInfo,
+  initFileDownload,
+  initFileUpload,
+  listActiveTransfers,
+  listFiles,
+  renameFile,
+  stopFileTransfer,
+  uploadFileData,
+} from "../src/file/classic/index.js";
 import type {
   ChannelID,
   ClientEnterEvent,
@@ -176,7 +181,6 @@ import { parseCommand, splitCommandRows } from "../src/core/internal.js";
 import { Client } from "../src/client/client.js";
 import { handleNotification } from "../src/core/internal.js";
 import { generateIdentitySync } from "../src/client/crypto/identity.js";
-import { uploadFileData, downloadFileData } from "../src/client/transfer.js";
 import { QueryClient } from "../src/query/client.js";
 import { WebQueryTransport } from "../src/query/web.js";
 import { connectTcp } from "../src/query/tcp.js";
@@ -318,7 +322,7 @@ class Recorder implements CommandExecutor {
   constructor(tap: Tap, kind: Target["kind"]) {
     this.tap = tap;
     this.kind = kind;
-    this.client = new QueryClient({ transport: { kind: "custom", open: async () => tap } });
+    this.client = new QueryClient({ transport: { open: async () => tap } });
   }
 
   async send(
@@ -986,12 +990,14 @@ async function fileTransfers(
       await downloadFileData(
         target.host,
         down,
-        new Writable({
-          write(chunk: Buffer, _enc, done) {
-            chunks.push(chunk);
-            done();
-          },
-        }),
+        fromNodeWritable(
+          new Writable({
+            write(chunk: Buffer, _enc, done) {
+              chunks.push(chunk);
+              done();
+            },
+          }),
+        ),
       );
       return Buffer.concat(chunks).toString();
     });

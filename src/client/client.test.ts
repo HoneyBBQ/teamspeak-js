@@ -5,7 +5,7 @@ import { createSocket, type Socket } from "node:dgram";
 import {
   Client,
   RemovedError,
-  defaultShouldRetry,
+  defaultClientShouldRetry,
   generateIdentitySync,
   type ClientOptions,
   type CommandTrace,
@@ -13,7 +13,7 @@ import {
 } from "./index.js";
 import { PacketType, type Packet } from "./transport/packet.js";
 import { sendClientInit } from "./handshake.js";
-import { parseCommand } from "../core/internal.js";
+import { parseCommand, withVoiceResponse } from "../core/internal.js";
 import { FakeSocket, completeCryptoInit, dummyPacket } from "./testing/fake-server.js";
 import {
   ClientStatus,
@@ -471,7 +471,7 @@ describe("being removed by the server", () => {
     expect(disconnected[0]).toBeInstanceOf(RemovedError);
     expect((disconnected[0] as RemovedError).banDurationMs).toBeUndefined();
     expect(client.status).toBe(ClientStatus.Disconnected);
-    expect(defaultShouldRetry(disconnected[0]!)).toBe(false);
+    expect(defaultClientShouldRetry(disconnected[0]!)).toBe(false);
   });
 
   it("reports banDurationMs on kicked and RemovedError for a temporary ban, before notification", async () => {
@@ -511,7 +511,7 @@ describe("being removed by the server", () => {
     expect(err).toBeInstanceOf(RemovedError);
     expect(err.banDurationMs).toBe(15_000);
     expect(err.message).toContain("for 15 s");
-    expect(defaultShouldRetry(err)).toBe(false);
+    expect(defaultClientShouldRetry(err)).toBe(false);
   });
 
   it("reports banDurationMs as 0 on kicked and RemovedError for a permanent ban", async () => {
@@ -533,7 +533,7 @@ describe("being removed by the server", () => {
     expect(err).toBeInstanceOf(RemovedError);
     expect(err.banDurationMs).toBe(0);
     expect(err.message).toContain("permanently");
-    expect(defaultShouldRetry(err)).toBe(false);
+    expect(defaultClientShouldRetry(err)).toBe(false);
   });
 
   it("retries a server that stopped, which is not a kick", async () => {
@@ -549,7 +549,7 @@ describe("being removed by the server", () => {
     await settle();
 
     expect(kicked).toEqual([]);
-    expect(defaultShouldRetry(disconnected[0]!)).toBe(true);
+    expect(defaultClientShouldRetry(disconnected[0]!)).toBe(true);
   });
 
   // A channel kick arrives as a move, which is not where it used to be looked for.
@@ -635,14 +635,27 @@ describe("setupstream", () => {
   }
   const returnCode = (line: string | undefined): string =>
     /return_code=(\d+)/.exec(line ?? "")![1]!;
-  const request =
-    "setupstream name=same type=2 bitrate=1 accessibility=1 mode=1 viewer_limit=0 audio=0";
+  const request = withVoiceResponse(
+    {
+      command: "setupstream",
+      params: [
+        ["name", "same"],
+        ["type", 2],
+        ["bitrate", 1],
+        ["accessibility", 1],
+        ["mode", 1],
+        ["viewer_limit", 0],
+        ["audio", 0],
+      ],
+    },
+    { correlated: { notifications: ["notifystreamstarted"], key: "return_code" } },
+  );
 
   it("resolves each of two same-name publishes with its own announcement, in either order", async () => {
     const { client, sent, feed } = await streaming();
     try {
-      const first = client.exec(request, { timeoutMs: 1_000 });
-      const second = client.exec(request, { timeoutMs: 1_000 });
+      const first = client.send(request, { timeoutMs: 1_000 });
+      const second = client.send(request, { timeoutMs: 1_000 });
       await until(() => sent.filter((l) => l.startsWith("setupstream")).length === 2);
       const [a, b] = sent.map(returnCode);
 
@@ -664,7 +677,7 @@ describe("setupstream", () => {
   it("does not take another client's copy of the announcement", async () => {
     const { client, sent, feed } = await streaming();
     try {
-      const answered = client.exec(request, { timeoutMs: 1_000 });
+      const answered = client.send(request, { timeoutMs: 1_000 });
       await until(() => sent.length === 1);
       await feed(
         "notifystreamstarted id=F clid=9 name=same",
@@ -1070,5 +1083,165 @@ describe("voiceData and whisper options", () => {
     );
     expect(packets).toHaveLength(2);
     await client.disconnect({ signal: AbortSignal.timeout(50) });
+  });
+});
+
+describe("Client.address and Client.remoteHost", () => {
+  it("preserves original address and reports resolved remoteHost when connected, clearing on disconnect", async () => {
+    const socket = new FakeSocket();
+    const client = new Client(generateIdentitySync(0), "voice.alias.invalid", "Bot", {
+      socketFactory: () => socket,
+      resolver: {
+        resolve: async () => [{ addr: "127.0.0.1:9987", source: "SRV" }],
+      },
+    });
+
+    expect(client.address).toBe("voice.alias.invalid");
+    expect(client.remoteHost).toBeUndefined();
+
+    const connecting = client.connect();
+    await until(() => clientInternals(client).handler.isOpen);
+    // Still connecting, not connected yet.
+    expect(client.address).toBe("voice.alias.invalid");
+    expect(client.remoteHost).toBeUndefined();
+
+    let hostInSessionStart: string | undefined;
+    client.on("connected", () => {
+      hostInSessionStart = client.remoteHost;
+    });
+    completeCryptoInit(clientInternals(client).crypt);
+    clientInternals(client).clid = 5;
+    clientInternals(client).markConnected();
+    await connecting;
+    await settle();
+
+    expect(client.address).toBe("voice.alias.invalid");
+    expect(client.remoteHost).toBe("127.0.0.1");
+    expect(hostInSessionStart).toBe("127.0.0.1");
+
+    await client.disconnect({ signal: AbortSignal.timeout(50) });
+    expect(client.address).toBe("voice.alias.invalid");
+    expect(client.remoteHost).toBeUndefined();
+  });
+
+  it("follows TSDNS / custom resolver hostname redirection", async () => {
+    const socket = new FakeSocket();
+    const client = new Client(generateIdentitySync(0), "clan.example.com", "Bot", {
+      socketFactory: () => socket,
+      resolver: {
+        resolve: async () => [{ addr: "localhost:10022", source: "TSDNS-SRV" }],
+      },
+    });
+
+    const connecting = client.connect();
+    await until(() => clientInternals(client).handler.isOpen);
+    completeCryptoInit(clientInternals(client).crypt);
+    clientInternals(client).clid = 7;
+    clientInternals(client).markConnected();
+    await connecting;
+
+    expect(client.address).toBe("clan.example.com");
+    expect(client.remoteHost).toBe("localhost");
+
+    // Dropping the connection clears remoteHost immediately.
+    socket.close();
+    await settle();
+    expect(client.remoteHost).toBeUndefined();
+    expect(client.address).toBe("clan.example.com");
+  });
+
+  it("normalizes bracketed IPv6 [::1]:9987 to bare ::1", async () => {
+    const socket = new FakeSocket();
+    const client = new Client(generateIdentitySync(0), "[::1]:9987", "Bot", {
+      socketFactory: () => socket,
+      resolver: {
+        resolve: async () => [{ addr: "[::1]:9987", source: "Direct" }],
+      },
+    });
+
+    expect(client.address).toBe("[::1]:9987");
+    expect(client.remoteHost).toBeUndefined();
+
+    const connecting = client.connect();
+    await until(() => clientInternals(client).handler.isOpen);
+    completeCryptoInit(clientInternals(client).crypt);
+    clientInternals(client).clid = 8;
+    clientInternals(client).markConnected();
+    await connecting;
+
+    expect(client.address).toBe("[::1]:9987");
+    expect(client.remoteHost).toBe("::1");
+
+    await client.disconnect({ signal: AbortSignal.timeout(50) });
+    expect(client.remoteHost).toBeUndefined();
+  });
+
+  it("keeps remoteHost undefined when a connect attempt fails", async () => {
+    const socket = new FakeSocket();
+    const client = new Client(generateIdentitySync(0), "127.0.0.1:9987", "Bot", {
+      socketFactory: () => socket,
+      resolver: {
+        resolve: async () => [{ addr: "127.0.0.1:9987", source: "Direct" }],
+      },
+    });
+
+    const connecting = client.connect();
+    await until(() => clientInternals(client).handler.isOpen);
+    socket.close();
+    await expect(connecting).rejects.toThrow();
+    expect(client.remoteHost).toBeUndefined();
+  });
+
+  it("clears ambient voiceResponseContext when sendCommand or nested send runs inside commandMiddleware", async () => {
+    const sent: string[] = [];
+    let nestedAnswer: Array<Record<string, string>> | undefined;
+
+    const feed = async (...lines: string[]): Promise<void> => {
+      for (const line of lines) {
+        clientInternals(client).handler.onPacket?.(commandPacket(line));
+      }
+      await settle();
+    };
+
+    const client = await silentServerClient({
+      commandMiddleware: [
+        (next) => async (request, options) => {
+          if (request.command === "customspec") {
+            // Raw exec inside a withVoiceResponse middleware must NOT inherit the outer spec.
+            const rawPromise = client.exec("whoami");
+            await until(() => sent.some((l) => l.startsWith("whoami ")));
+            const rawLine = sent.find((l) => l.startsWith("whoami "))!;
+            const rawRc = /return_code=(\S+)/.exec(rawLine)![1]!;
+            await feed(`clid=1 client_id=1`, `error id=0 msg=ok return_code=${rawRc}`);
+            nestedAnswer = await rawPromise;
+            // Shallow-clone request to prove pre-middleware capture preserves custom ResponseSpec.
+            return next({ ...request }, options);
+          }
+          return next(request, options);
+        },
+      ],
+    });
+    const connecting = client.connect();
+    await until(() => clientInternals(client).handler.isOpen);
+    completeCryptoInit(clientInternals(client).crypt);
+    clientInternals(client).clid = 5;
+    clientInternals(client).markConnected();
+    await connecting;
+    await feed("channellistfinished");
+    onSentLine((_client, line) => sent.push(line));
+
+    try {
+      const spec = { notifications: ["notifycustomanswer"] };
+      const pending = client.send(withVoiceResponse({ command: "customspec" }, spec));
+      await until(() => sent.some((l) => l.startsWith("customspec ")));
+      const rc = /return_code=(\S+)/.exec(sent.find((l) => l.startsWith("customspec "))!)![1]!;
+      await feed(`notifycustomanswer value=42`, `error id=0 msg=ok return_code=${rc}`);
+
+      expect(await pending).toEqual([{ value: "42" }]);
+      expect(nestedAnswer).toEqual([{ clid: "1", client_id: "1" }]);
+    } finally {
+      onSentLine(undefined);
+      await client.disconnect({ signal: AbortSignal.timeout(50) });
+    }
   });
 });

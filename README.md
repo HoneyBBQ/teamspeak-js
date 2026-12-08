@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <strong>A complete TeamSpeak client in pure TypeScript: voice, ServerQuery and screen share.</strong><br>
+  <strong>A complete TeamSpeak client in pure TypeScript: voice, ServerQuery, file transfers and screen share.</strong><br>
   For TeamSpeak 3 and 6 servers. No native addons, no proprietary SDK.
 </p>
 
@@ -31,13 +31,12 @@
 ## Why this library
 
 - **Voice, both ways.** Send and receive Opus voice (codecs 4 and 5), whisper to clients, channels or groups, and get each frame with its speaker and sequence number for your own jitter buffer. The whole voice protocol is here: ECDH key exchange, the RSA puzzle and EAX-encrypted transport, in TypeScript with no native addons.
-- **ServerQuery.** The same typed commands run over raw TCP, SSH (with host-key verification) or WebQuery, so an administration script and a voice bot share one vocabulary.
+- **ServerQuery.** The same typed commands run over raw TCP (`tcpQuery`), SSH with host-key verification (`sshQuery`), or HTTP/HTTPS WebQuery (`webQuery`), so an administration script, a serverless/edge function, and a voice bot share one vocabulary.
+- **Classic and S3 file transfers.** Separate orthogonal subpaths for classic TCP port 30033 file transfers (`@honeybbq/teamspeak/file/classic`) and TeamSpeak 6 presigned-HTTPS S3 bucket storage (`@honeybbq/teamspeak/file/s3`), each with Web Streams (`ByteSource`/`ByteSink`), channel-0 avatars and icons, and bound session handles (`FileTransfer`, `S3Files`) alongside stateless functions.
 - **TeamSpeak 6 screen share.** Find, publish and watch the streams of a TeamSpeak 6 server, interoperable with the TeamSpeak 6 client. SDP and ICE are plain strings for any WebRTC stack: a browser, Electron, or werift in Node.
-- **Typed commands and events.** Every command the voice protocol answers is a typed function, and the server's notifications arrive as typed events with pluggable middleware.
-- **File transfers.** Upload, download and delete files on the server, with avatars and icons covered, and the S3 file transfer of a TeamSpeak 6 server that keeps its files in an S3 bucket.
-- **Built for long-running bots.** Opt-in reconnection tuned for TeamSpeak's antiflood ban, and a line middleware seam for pacing commands, with recipes for a token bucket, resending a refused command and keeping a query session open.
-- **Identities and server facts.** Generate, import, export and upgrade identities; read the server version, its uid hash (SHA-1 on TS3, SHA-256 on TS6) and its name, icon and banner.
-- **TeamSpeak 3 and 6, ESM with types.** Pure TypeScript, zero native dependencies, full declarations, and a custom-transport hook for proxies and tests.
+- **Typed commands, events and live view.** Every command the voice protocol answers is a typed function, notifications arrive as typed events with pluggable middleware, and `client.view` maintains a live `ChannelTree`, roster, and typed `ViewServer` (`client.view.server`).
+- **Built for long-running bots.** Opt-in reconnection (`defaultClientShouldRetry` / `defaultQueryShouldRetry`) tuned for TeamSpeak's antiflood ban, and a `lineMiddleware` seam for pacing commands, with recipes for a token bucket, resending a refused command and keeping a query session open.
+- **Multi-runtime by design.** A single npm package with seven orthogonal subpath exports in a Depth-1 Star DAG (zero cross-imports among subpaths) and zero `node:*` or `Buffer` usage in core, `webQuery`, S3 data plane, stream signalling, and versions.
 
 ## Install
 
@@ -45,21 +44,46 @@
 npm install @honeybbq/teamspeak
 ```
 
-1.0 is in beta and published under the `latest` and `beta` tags; Node.js 22.12 or newer is required. Upgrading from 0.x? See [Migrating to 1.0](https://honeybbq.github.io/teamspeak-js/docs/migrating-to-1-0/).
+1.0 is in beta and published under the `latest` and `beta` tags; Node.js 22.12 or newer is required for the UDP voice client and default TCP/SSH transports. For SSH ServerQuery (`sshQuery`), also install the optional peer dependency `ssh2`. Upgrading from 0.x or an earlier 1.0 beta? See [Migrating to 1.0](https://honeybbq.github.io/teamspeak-js/docs/migrating-to-1-0/).
+
+## Entry points
+
+`@honeybbq/teamspeak` exposes **seven orthogonal subpath exports** in a Depth-1 Star DAG: the root entry has zero external dependencies, and the six subpaths depend only on root (zero cross-imports between subpaths). Each entry exports only its own symbols, and **there is deliberately no `./file` barrel** so stable classic TCP file transfers and `@experimental` TS6 S3 transfers stay decoupled and never mix stability tiers.
+
+| Import                             | Stability                          | Runtime support                                                           | What it exports                                                                                                                                                                                                                                                                                                                               | Docs                                                                                        |
+| ---------------------------------- | ---------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `@honeybbq/teamspeak`              | **1.0 Stable**                     | Any JS runtime (0 `node:*`, 0 `Buffer`)                                   | Wire escaping, `CommandExecutor`, branded IDs, shared errors & `ErrorCode`, open enum tables (`ServerFamily`, `UIDAlgorithm`, `uidAlgorithmForVersion`, `ServerExtension`, …), event types, `ChannelTree`, `ByteSource`/`ByteSink`/`fromNodeWritable`, asset names (`iconIDOf`, `iconFileName`, `avatarFileName`), and dual-protocol commands | [Design](https://honeybbq.github.io/teamspeak-js/docs/design/)                              |
+| `@honeybbq/teamspeak/client`       | **1.0 Stable** (0 `@experimental`) | Node >= 22.12                                                             | Encrypted UDP voice `Client` (`address`, `remoteHost`, `view.server`), immutable `Identity`, SRV/TSDNS `Resolver`, voice-only commands (`setQueryLogin`, `getServerVariables`, `subscribeChannel`, …), voice errors, `ClientTrace`, `diagnostics_channel`, `defaultClientShouldRetry`                                                         | [Guide](https://honeybbq.github.io/teamspeak-js/docs/guide/)                                |
+| `@honeybbq/teamspeak/file/classic` | **1.0 Stable**                     | Node (default TCP dialer) or any runtime with custom `FileTransferDialer` | Classic TCP (30033) file transfers: `FileTransfer` handle, `uploadFile`, `downloadFile`, `uploadFileData`, `downloadFileData`, `dialFileTransfer`, directory commands, `uploadAvatar`/`uploadIcon`/`downloadAvatar`/`downloadIcon`/`removeAvatar`/`removeIcon`, `fromNodeSocket`, `FileTransferError`                                         | [Guide](https://honeybbq.github.io/teamspeak-js/docs/guide/#file-transfers)                 |
+| `@honeybbq/teamspeak/versions`     | **1.0 Stable**                     | Any JS runtime (frozen data)                                              | Signed official TS3/TS6 `ClientVersion` descriptors for `ClientOptions.version`                                                                                                                                                                                                                                                               | [Configuration](https://honeybbq.github.io/teamspeak-js/docs/configuration/#client-version) |
+| `@honeybbq/teamspeak/query`        | `@experimental`                    | Any JS runtime with `webQuery`; Node for default `tcpQuery` / `sshQuery`  | `QueryClient` (`remoteHost`), `webQuery`/`tcpQuery`/`sshQuery` descriptors, `QueryStream`/`TcpConnector`/`SshClient`, ServerQuery-only commands (`addQueryLogin`, `listQueryLogins`, `deleteQueryLogin`), query errors, `defaultQueryShouldRetry`                                                                                             | [ServerQuery](https://honeybbq.github.io/teamspeak-js/docs/serverquery/)                    |
+| `@honeybbq/teamspeak/file/s3`      | `@experimental`                    | Any runtime with `fetch` (0 `node:*`)                                     | TS6 S3 presigned HTTPS file transfers: `S3Files` handle, `uploadS3File`, `downloadS3File`, `uploadS3FileData`, `downloadS3FileData`, `listS3Files`/`deleteS3File`/`renameS3File`/`renameS3Files`, `uploadS3Avatar`/`uploadS3Icon`, `s3AvatarPath`/`s3IconPath`, `S3CommandName`/`S3NotificationName`, `S3TransferError`/`S3UnsupportedError`  | [Guide](https://honeybbq.github.io/teamspeak-js/docs/guide/#s3-file-transfer)               |
+| `@honeybbq/teamspeak/stream`       | `@experimental`                    | Any JS runtime (0 `node:*`, 0 `Buffer`)                                   | TeamSpeak 6 P2P WebRTC screen-share signalling (`Streams`, `PublishedStream`, `JoinRequest`, `StreamView`, `ViewerPeer`, `StreamCommandName`/`StreamNotificationName`, stream errors); WebRTC-stack agnostic                                                                                                                                  | [Streams](https://honeybbq.github.io/teamspeak-js/docs/streams/)                            |
 
 ## Quick start
 
+### Voice client
+
 ```typescript
-import { Client, generateIdentity } from "@honeybbq/teamspeak/client";
+import {
+  Client,
+  defaultClientShouldRetry,
+  generateIdentity,
+  setQueryLogin,
+} from "@honeybbq/teamspeak/client";
 
 const identity = await generateIdentity(8);
-const client = new Client(identity, "localhost", "TSBot", {
+const client = new Client(identity, "ts.example.com", "TSBot", {
   serverPassword: process.env.TEAMSPEAK_SERVER_PASSWORD,
   defaultChannel: "Lobby",
+  reconnect: { shouldRetry: defaultClientShouldRetry },
 });
 
 client.on("connected", ({ reconnected }) => {
-  console.log(reconnected ? "Reconnected" : "Connected");
+  console.log(
+    reconnected ? "Reconnected" : "Connected",
+    `addr=${client.address} peer=${client.remoteHost}`,
+  );
 });
 client.on("textMessage", (msg) => console.log(`[${msg.invokerName}]: ${msg.message}`));
 client.on("disconnected", ({ error, willReconnect }) => {
@@ -67,41 +91,155 @@ client.on("disconnected", ({ error, willReconnect }) => {
 });
 
 await client.connect({ signal: AbortSignal.timeout(15_000) });
+await client.view.whenReady();
+
+// Typed virtual-server metadata (with `client.view.server.raw` for unparsed wire fields)
+console.log(client.view.server.name, client.view.server.iconID);
+
+// Voice-only command exported from `@honeybbq/teamspeak/client`
+const queryPassword = await setQueryLogin(client, "bot-query");
+console.log("Created query login password length:", queryPassword.length);
+
 process.on("SIGINT", () => void client.disconnect());
 ```
 
-## Entry points
+### ServerQuery (`webQuery`, `tcpQuery`, `sshQuery`)
 
-| Import                         | What it is                                                                                   | Docs                                                                         |
-| ------------------------------ | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `@honeybbq/teamspeak`          | What every connection shares: the command language, ids, errors, typed commands, event types | [Design](https://honeybbq.github.io/teamspeak-js/docs/design/)               |
-| `@honeybbq/teamspeak/client`   | The voice client, identities, file transfers, diagnostics and the retry policy               | [Guide](https://honeybbq.github.io/teamspeak-js/docs/guide/)                 |
-| `@honeybbq/teamspeak/stream`   | TeamSpeak 6 screen-share signalling; no WebRTC code; `@experimental`                         | [Streams](https://honeybbq.github.io/teamspeak-js/docs/streams/)             |
-| `@honeybbq/teamspeak/query`    | The ServerQuery client over raw TCP, SSH or WebQuery; `@experimental`                        | [ServerQuery](https://honeybbq.github.io/teamspeak-js/docs/serverquery/)     |
-| `@honeybbq/teamspeak/versions` | Client versions a server accepts, for the `version` option                                   | [Configuration](https://honeybbq.github.io/teamspeak-js/docs/configuration/) |
+```typescript
+import { asClientDBID, listChannels } from "@honeybbq/teamspeak";
+import {
+  QueryClient,
+  addQueryLogin,
+  defaultQueryShouldRetry,
+  deleteQueryLogin,
+  listQueryLogins,
+  sshQuery,
+  tcpQuery,
+  webQuery,
+} from "@honeybbq/teamspeak/query";
+
+// Works in Node.js, Browsers (via same-origin proxy), Edge/Workers, Deno, and Bun
+const web = new QueryClient({
+  transport: webQuery({
+    url: "https://ts.example.com:10443",
+    apiKey: process.env.TEAMSPEAK_API_KEY!,
+  }),
+  server: { id: 1 },
+  reconnect: { shouldRetry: defaultQueryShouldRetry },
+});
+
+// Raw TCP (TS3 port 10011) or SSH (TS3/TS6 port 10022, requires optional `ssh2`)
+const tcp = new QueryClient({
+  transport: tcpQuery({
+    host: "ts.example.com",
+    login: { name: "serveradmin", password: process.env.QUERY_PASSWORD! },
+  }),
+  server: { id: 1 },
+});
+const ssh = new QueryClient({
+  transport: sshQuery({
+    host: "ts.example.com",
+    username: "serveradmin",
+    password: process.env.QUERY_PASSWORD!,
+    knownHosts: "/etc/ssh/ssh_known_hosts",
+  }),
+  server: { id: 1 },
+});
+
+await web.connect();
+console.log("Channels:", (await listChannels(web)).length);
+
+// ServerQuery-only credential commands live in `@honeybbq/teamspeak/query`
+const created = await addQueryLogin(web, "automation");
+const logins = await listQueryLogins(web);
+await deleteQueryLogin(web, asClientDBID(created.databaseID));
+
+await web.disconnect();
+```
+
+### Classic file transfer (TCP port 30033)
+
+```typescript
+import { createWriteStream } from "node:fs";
+import { createConnection } from "node:net";
+import { asChannelID, fromNodeWritable } from "@honeybbq/teamspeak";
+import {
+  FileTransfer,
+  downloadFile,
+  fromNodeSocket,
+  uploadAvatar,
+  uploadFile,
+  uploadIcon,
+} from "@honeybbq/teamspeak/file/classic";
+
+// Stateless helpers accept any `FileClient` (voice `Client` or TCP/SSH `QueryClient`)
+await uploadFile(client, asChannelID(1), "/notes.txt", new TextEncoder().encode("hello"));
+const bytes = await downloadFile(client, asChannelID(1), "/notes.txt");
+
+// Stream directly into a Node `Writable` (or any Web `WritableStream<Uint8Array>`)
+const out = createWriteStream("notes.txt");
+await downloadFile(client, asChannelID(1), "/notes.txt", { dest: fromNodeWritable(out) });
+
+// Bind defaults (custom dialer/proxy, host, idleTimeoutMs, maxSize) once at startup
+const ft = new FileTransfer(client, {
+  dialer: async (host, port) => fromNodeSocket(createConnection({ host, port })),
+});
+const avatarHash = await uploadAvatar(client, avatarPng);
+const iconID = await uploadIcon(client, iconPng);
+await ft.upload(asChannelID(1), "/report.bin", bytes, { overwrite: true });
+```
+
+### TeamSpeak 6 S3 file transfer (`@experimental`)
+
+```typescript
+import { ServerExtension, asChannelID } from "@honeybbq/teamspeak";
+import {
+  S3Files,
+  downloadS3File,
+  s3AvatarPath,
+  s3IconPath,
+  uploadS3Avatar,
+  uploadS3File,
+  uploadS3Icon,
+} from "@honeybbq/teamspeak/file/s3";
+
+if (client.serverCapabilities.extensions.includes(ServerExtension.S3)) {
+  // Bind egress `fetch`, `allowInsecureHttp`, and `maxSize` once via `S3Files`
+  const s3 = new S3Files(client);
+  await uploadS3File(client, asChannelID(1), "/docs/notes.txt", new TextEncoder().encode("hello"));
+  const data = await downloadS3File(client, asChannelID(1), "/docs/notes.txt");
+
+  const avatarMd5 = await uploadS3Avatar(client, avatarPng);
+  const iconID = await uploadS3Icon(client, iconPng);
+  console.log(avatarMd5, s3AvatarPath(client.uid), s3IconPath(iconID), data.byteLength);
+  await s3.list(asChannelID(1));
+}
+```
 
 ## Documentation
 
 The full documentation and API reference is at [honeybbq.github.io/teamspeak-js](https://honeybbq.github.io/teamspeak-js/). The pages below are the long-form guides.
 
-- [Guide](https://honeybbq.github.io/teamspeak-js/docs/guide/): connecting, events, sending and receiving voice, commands, file transfers and identities.
-- [Configuration](https://honeybbq.github.io/teamspeak-js/docs/configuration/): options, client version, tracing, diagnostics, reconnection, custom transports and server capabilities.
+- [Guide](https://honeybbq.github.io/teamspeak-js/docs/guide/): connecting, events, `client.view` (`ViewServer` & `ChannelTree`), sending and receiving voice, commands, classic & S3 file transfers, and identities.
+- [Configuration](https://honeybbq.github.io/teamspeak-js/docs/configuration/): `ClientOptions`, `QueryClientOptions`, `FileTransferDefaults`, `S3Defaults`, client versions, tracing, diagnostics, reconnection, custom transports and server capabilities.
 - [Streams](https://honeybbq.github.io/teamspeak-js/docs/streams/): watching and publishing TeamSpeak 6 screen shares, running WebRTC in Node and Electron, and interop with the TeamSpeak 6 client.
-- [ServerQuery](https://honeybbq.github.io/teamspeak-js/docs/serverquery/): the query client and its SSH host-key policy.
+- [ServerQuery](https://honeybbq.github.io/teamspeak-js/docs/serverquery/): `QueryClient`, `webQuery`/`tcpQuery`/`sshQuery`, Browser/Edge usage, and SSH host-key policy.
 - [Flood control](https://honeybbq.github.io/teamspeak-js/docs/flood-control/): what the server counts, what each command costs, and line middleware recipes for pacing, resending and keeping a query session open.
-- [Design](https://honeybbq.github.io/teamspeak-js/docs/design/): errors, ids, absent values, events, stability, and the server behaviour the SDK works around.
-- [Compatibility](https://honeybbq.github.io/teamspeak-js/docs/compatibility/): supported environments and the differences from the Go SDK.
-- [Architecture](https://honeybbq.github.io/teamspeak-js/docs/architecture/): source layout and entry points.
+- [Design](https://honeybbq.github.io/teamspeak-js/docs/design/): narrow ports, bound handles vs free functions, `ViewServer`, errors, ids, absent values, events, stability, and explicit non-goals.
+- [Compatibility](https://honeybbq.github.io/teamspeak-js/docs/compatibility/): stability matrix, Node vs Browser/Edge/Workers/Deno/Bun runtime support, and differences from the Go SDK.
+- [Architecture](https://honeybbq.github.io/teamspeak-js/docs/architecture/): Depth-1 Star DAG, private `imports` maps, response correlation, command placement rules, and source layout.
 - [Examples](https://github.com/HoneyBBQ/teamspeak-js/tree/main/examples): connecting, a voice echo bot, watching a screen share from Node, pacing commands, and ServerQuery events and keepalive.
 - [Migrating to 1.0](https://honeybbq.github.io/teamspeak-js/docs/migrating-to-1-0/), [voice protocol responses](https://honeybbq.github.io/teamspeak-js/docs/measurements/voice-protocol-responses/) and [ServerQuery responses](https://honeybbq.github.io/teamspeak-js/docs/measurements/serverquery-responses/): reference material.
 
 ## Compatibility
 
-| Target      | Supported                                                             |
-| ----------- | --------------------------------------------------------------------- |
-| TeamSpeak 3 | Voice protocol and ServerQuery                                        |
-| TeamSpeak 6 | Voice protocol, ServerQuery and screen-share signalling               |
-| Node.js     | 22.12 and newer; CI tests 22.12, 24 and 26. ESM only; TypeScript 5.2+ |
+| Target                                | Supported                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TeamSpeak 3                           | Voice protocol, classic TCP file transfer, and ServerQuery (raw TCP, SSH, HTTP/HTTPS WebQuery)                                                                                                                                                                                                                                                                                 |
+| TeamSpeak 6                           | Voice protocol, classic & S3 file transfer, ServerQuery (SSH & HTTP/HTTPS WebQuery, including guest), and P2P screen-share signalling                                                                                                                                                                                                                                          |
+| Node.js                               | 22.12 and newer (CI tests 22.12, 24 and 26); required for `@honeybbq/teamspeak/client` and default TCP/SSH/file sockets                                                                                                                                                                                                                                                        |
+| Browser / Edge / Workers / Deno / Bun | `@honeybbq/teamspeak`, `@honeybbq/teamspeak/versions`, `@honeybbq/teamspeak/stream`, `@honeybbq/teamspeak/query` (`webQuery`, or custom `TcpConnector`/`SshConnection`), `@honeybbq/teamspeak/file/classic` (control commands or custom `FileTransferDialer`), and `@honeybbq/teamspeak/file/s3` data plane (`uploadS3FileData`/`downloadS3FileData` with backend-signed URLs) |
+| TypeScript / Modules                  | TypeScript 5.2+ (`exactOptionalPropertyTypes` and `Disposable` compatible); ESM only                                                                                                                                                                                                                                                                                           |
 
 Details in [the compatibility page](https://honeybbq.github.io/teamspeak-js/docs/compatibility/).
 

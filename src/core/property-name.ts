@@ -13,7 +13,7 @@
  * TeamSpeak 3.13 and 6; the ones marked TeamSpeak 3 only or TeamSpeak 6 only
  * are missing on the other. A server may send keys this table does not name.
  */
-const propertyNameValues = {
+export const PropertyName = {
   // Virtual server: serverinfo, and serveredit for those marked editable.
   /** `virtualserver_unique_identifier`: The server's unique id, a base64 string that stays the same when the server moves. */
   VirtualServerUniqueIdentifier: "virtualserver_unique_identifier",
@@ -402,10 +402,7 @@ const propertyNameValues = {
   /** `connection_client_ip`: The client's IP address. */
   ConnectionClientIP: "connection_client_ip",
 } as const;
-
-/** The property names; see {@link PropertyName}'s entries for what each holds. */
-export const PropertyName: typeof propertyNameValues =
-  /* @__PURE__ */ Object.freeze(propertyNameValues);
+Object.freeze(PropertyName);
 
 /** A property name a TeamSpeak 3.13 or 6 server reports. */
 export type PropertyName = (typeof PropertyName)[keyof typeof PropertyName];

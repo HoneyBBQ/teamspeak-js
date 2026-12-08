@@ -1,12 +1,12 @@
 import { InvalidIdentityError } from "../errors.js";
 import { describe, it, expect } from "vitest";
 import { inspect } from "node:util";
+import { uidAlgorithmForVersion } from "@honeybbq/teamspeak";
 import {
   generateIdentity,
   generateIdentitySync,
   parseIdentity,
   uidFromPublicKey,
-  uidAlgorithmForVersion,
 } from "./identity.js";
 
 describe("Identity", () => {

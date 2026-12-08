@@ -15,7 +15,7 @@
  *
  * It imports from the entry point, because that is what a user has.
  */
-import { QueryClient } from "./index.js";
+import { QueryClient, sshQuery } from "./index.js";
 import type { QueryClientOptions, SshDialOptions, SshOptions } from "./index.js";
 import type { SshClient } from "./index.js";
 
@@ -61,8 +61,8 @@ takesDial(withKnownHosts);
 takesOptions({ ...login });
 // @ts-expect-error and the dial options the error names take the same rule
 takesDial({ ...login });
-// @ts-expect-error nor can the client's ssh transport leave it out
-takesClient({ transport: { kind: "ssh", ...login } });
+// @ts-expect-error nor can sshQuery leave it out
+takesClient({ transport: sshQuery({ ...login }) });
 
 // ---- Two policies ----------------------------------------------------------
 
@@ -72,15 +72,15 @@ takesOptions({ ...login, hostKey: check, knownHosts: "/k" });
 takesOptions({ ...login, knownHosts: "/k", insecureIgnoreHostKey: true });
 // @ts-expect-error nor do all three
 takesOptions({ ...login, hostKey: check, knownHosts: "/k", insecureIgnoreHostKey: true });
-// @ts-expect-error nor does the same pair on the client's transport options
-takesClient({ transport: { kind: "ssh", ...login, hostKey: check, knownHosts: "/k" } });
+// @ts-expect-error nor does the same pair on sshQuery
+takesClient({ transport: sshQuery({ ...login, hostKey: check, knownHosts: "/k" }) });
 
 // ---- A value that is not a policy ------------------------------------------
 
 // @ts-expect-error insecureIgnoreHostKey is `true`, not a switch to set to false
 takesOptions({ ...login, ...notTrue });
-// @ts-expect-error and the client's transport options take the same value
-takesClient({ transport: { kind: "ssh", ...login, ...notTrue } });
+// @ts-expect-error and sshQuery takes the same value
+takesClient({ transport: sshQuery({ ...login, ...notTrue }) });
 
 // ---- A supplied connection takes neither a login nor a policy --------------
 
@@ -92,23 +92,23 @@ takesOptions({ ...supplied, username: "u" });
 takesOptions({ ...supplied, knownHosts: "/k" });
 // @ts-expect-error nor the other policy
 takesOptions({ ...supplied, insecureIgnoreHostKey: true });
-// @ts-expect-error and the client's transport options take the same rule
-takesClient({ transport: { kind: "ssh", ...supplied, password: "p" } });
+// @ts-expect-error and sshQuery takes the same rule
+takesClient({ transport: sshQuery({ ...supplied, password: "p" }) });
 // @ts-expect-error a policy beside a supplied connection is refused there too
-takesClient({ transport: { kind: "ssh", ...supplied, knownHosts: "/k" } });
+takesClient({ transport: sshQuery({ ...supplied, knownHosts: "/k" }) });
 
-// ---- Every arm on the client's transport options ---------------------------
+// ---- Every arm on sshQuery -------------------------------------------------
 
 const transportCallback: QueryClientOptions = {
-  transport: { kind: "ssh", ...login, hostKey: check },
+  transport: sshQuery({ ...login, hostKey: check }),
 };
 const transportKnownHosts: QueryClientOptions = {
-  transport: { kind: "ssh", ...login, knownHosts: "/k" },
+  transport: sshQuery({ ...login, knownHosts: "/k" }),
 };
 const transportInsecure: QueryClientOptions = {
-  transport: { kind: "ssh", ...login, insecureIgnoreHostKey: true },
+  transport: sshQuery({ ...login, insecureIgnoreHostKey: true }),
 };
-const transportConnection: QueryClientOptions = { transport: { kind: "ssh", ...supplied } };
+const transportConnection: QueryClientOptions = { transport: sshQuery({ ...supplied }) };
 
 /**
  * What a JavaScript caller or an `as` cast hands over is checked when it runs,

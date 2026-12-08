@@ -11,6 +11,8 @@
     "src/core/index.ts",
     "src/client/index.ts",
     "src/query/index.ts",
+    "src/file/classic/index.ts",
+    "src/file/s3/index.ts",
     "src/stream/index.ts",
     "src/versions/index.ts"
   ]

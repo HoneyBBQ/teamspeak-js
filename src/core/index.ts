@@ -23,9 +23,7 @@ export {
   asAPIKeyID,
   asBanID,
   asChannelID,
-  asClientFileTransferID,
   asMessageID,
-  asServerFileTransferID,
   asServerID,
   asChannelGroupID,
   asClientDBID,
@@ -39,9 +37,7 @@ export {
 export type {
   APIKeyID,
   BanID,
-  ClientFileTransferID,
   MessageID,
-  ServerFileTransferID,
   ServerID,
   ChannelGroupID,
   ChannelID,
@@ -101,6 +97,8 @@ export {
   ServerExtension,
   ServerFamily,
   serverFamilyForVersion,
+  UIDAlgorithm,
+  uidAlgorithmForVersion,
 } from "./types.js";
 export type {
   ClientVersion,
@@ -111,10 +109,12 @@ export type {
   LineMiddleware,
   LineOptions,
   LineSender,
-  FileDownloadInfo,
-  FileUploadInfo,
   Logger,
 } from "./types.js";
+
+// Standard Web byte stream primitives shared by transfer modules.
+export { fromNodeWritable } from "./bytes.js";
+export type { ByteSink, ByteSource } from "./bytes.js";
 
 // The events a server sends, shared by every client.
 export type {
@@ -155,16 +155,271 @@ export { backoffDelay, defaultBackoffPolicy } from "./reconnect.js";
 export type { BackoffPolicy, ReconnectOptions } from "./reconnect.js";
 
 // Typed commands, one module per area of the protocol.
-export * from "./api/channels.js";
-export * from "./api/clients.js";
-export * from "./api/server.js";
-export * from "./api/groups.js";
-export * from "./api/moderation.js";
-export * from "./api/files.js";
-export * from "./api/avatars.js";
-export * from "./api/icons.js";
-export * from "./api/credentials.js";
-export * from "./api/instance.js";
+export {
+  createChannel,
+  editChannel,
+  deleteChannel,
+  listChannels,
+  getChannelInfo,
+  findChannels,
+  moveChannel,
+  addChannelPermission,
+  addChannelPermissions,
+  deleteChannelPermissions,
+  deleteChannelPermission,
+  listChannelPermissions,
+  listChannelClientPermissions,
+  addChannelClientPermission,
+  addChannelClientPermissions,
+  deleteChannelClientPermissions,
+  deleteChannelClientPermission,
+} from "./api/channels.js";
+export type {
+  ChannelSettings,
+  ChannelCreateOptions,
+  ChannelEditOptions,
+  ChannelDeleteOptions,
+  ChannelMatch,
+  ChannelMoveOptions,
+} from "./api/channels.js";
+
+export {
+  applyClientChanges,
+  listClients,
+  getClientProperties,
+  getClientConnectionInfo,
+  moveClient,
+  moveClients,
+  kickClient,
+  kickClients,
+  pokeClient,
+  sendPluginCommand,
+  sendChatComposing,
+  closePrivateChat,
+  updateClient,
+  editClient,
+  findClients,
+  getClientIDs,
+  getClientUIDByID,
+  getClientUIDInfoByID,
+  getClientDBIDByUID,
+  getClientNameByDBID,
+  getClientNameByUID,
+  setClientChannelGroup,
+  listClientDatabase,
+  iterateClientDatabase,
+  findClientDatabase,
+  findClientDatabaseByUID,
+  getClientDatabaseInfo,
+  editClientDatabase,
+  deleteClientDatabase,
+  listClientPermissions,
+  addClientPermission,
+  addClientPermissions,
+  deleteClientPermission,
+  deleteClientPermissions,
+  setCustomProperty,
+  deleteCustomProperty,
+  listCustomProperties,
+  findCustomProperty,
+  ConnectionTrafficClass,
+} from "./api/clients.js";
+export type {
+  ClientEntry,
+  ClientChanges,
+  ClientListOptions,
+  ClientTraffic,
+  PacketLoss,
+  ClientConnectionInfo,
+  ClientMoveOptions,
+  ClientsMoveOptions,
+  KickReason,
+  ClientKickOptions,
+  ClientsKickOptions,
+  PluginCommandTarget,
+  ClientUpdateOptions,
+  ClientEditOptions,
+  ClientMatch,
+  ClientFindOptions,
+  ClientUIDInfo,
+  ClientDatabaseName,
+  ClientDatabaseEntry,
+  ClientDatabasePageOptions,
+  ClientDatabaseEditOptions,
+  ClientPermissionOptions,
+  ClientPermissionValue,
+  CustomProperty,
+  CustomPropertyMatch,
+} from "./api/clients.js";
+
+export {
+  listServerGroups,
+  getServerInfo,
+  editServer,
+  getHostInfo,
+  getInstanceInfo,
+  editInstance,
+  listBindings,
+  getVersion,
+  whoAmI,
+  getConnectionInfo,
+  getServerIDByPort,
+  createServerGroup,
+  deleteServerGroup,
+  renameServerGroup,
+  copyServerGroup,
+  addClientToServerGroup,
+  removeClientFromServerGroup,
+  listServerGroupClients,
+  getServerGroupsByClient,
+  addClientsToServerGroup,
+  removeClientsFromServerGroup,
+  listServerGroupPermissions,
+  addServerGroupPermission,
+  addServerGroupPermissions,
+  deleteServerGroupPermissions,
+  deleteServerGroupPermission,
+  addServerGroupPermissionByType,
+  addServerGroupPermissionsByType,
+  deleteServerGroupPermissionsByType,
+  deleteServerGroupPermissionByType,
+  listTempPasswords,
+  addTempPassword,
+  deleteTempPassword,
+} from "./api/server.js";
+export type {
+  ServerGroup,
+  PropertyValue,
+  ServerSettings,
+  InstanceSettings,
+  Binding,
+  BindingListOptions,
+  ServerVersion,
+  WhoAmI,
+  ServerConnectionInfo,
+  ServerGroupClientListOptions,
+  ServerGroupMember,
+  ServerGroupRef,
+  ServerGroupPermissionOptions,
+  ServerGroupPermissionValue,
+  TempPassword,
+  TempPasswordOptions,
+} from "./api/server.js";
+
+export {
+  listChannelGroups,
+  createChannelGroup,
+  deleteChannelGroup,
+  renameChannelGroup,
+  copyChannelGroup,
+  listChannelGroupClients,
+  listChannelGroupPermissions,
+  addChannelGroupPermission,
+  addChannelGroupPermissions,
+  deleteChannelGroupPermissions,
+  deleteChannelGroupPermission,
+  listPermissions,
+  getPermissionIDByName,
+  findPermission,
+  getOwnPermission,
+  getOwnPermissions,
+  getPermissionOverview,
+  resetPermissions,
+  listPrivilegeKeys,
+  addPrivilegeKey,
+  deletePrivilegeKey,
+  usePrivilegeKey,
+} from "./api/groups.js";
+export type {
+  ChannelGroup,
+  GroupDeleteOptions,
+  ChannelGroupClientListOptions,
+  ChannelGroupMembership,
+  PermissionInfo,
+  PermissionLocation,
+  OwnPermission,
+  PermissionOverviewValue,
+  PermissionOverviewEntry,
+  PrivilegeKey,
+  PrivilegeKeyOptions,
+} from "./api/groups.js";
+
+export {
+  listBans,
+  findBans,
+  addBan,
+  banClient,
+  banClients,
+  deleteBan,
+  deleteAllBans,
+  listComplaints,
+  addComplaint,
+  deleteComplaint,
+  deleteAllComplaints,
+  listMessages,
+  getMessage,
+  sendOfflineMessage,
+  deleteMessage,
+  updateMessageFlag,
+  sendPrivateMessage,
+  sendChannelMessage,
+  sendServerMessage,
+  viewLog,
+  addLog,
+} from "./api/moderation.js";
+export type {
+  BanEntry,
+  BanListOptions,
+  BanCriteria,
+  BanFields,
+  BanOptions,
+  BanClientOptions,
+  BanClientsOptions,
+  Complaint,
+  ComplaintListOptions,
+  OfflineMessage,
+  MessageFlags,
+  LogPage,
+  LogViewOptions,
+} from "./api/moderation.js";
+
+export { avatarFileName } from "./api/avatars.js";
+
+export {
+  iconIDOf,
+  iconFileName,
+  setChannelIcon,
+  setServerGroupIcon,
+  setChannelGroupIcon,
+  setClientIcon,
+  setServerIcon,
+} from "./api/icons.js";
+
+export { addAPIKey, listAPIKeys, deleteAPIKey } from "./api/credentials.js";
+export type { APIKey, APIKeyCreated, APIKeyOptions, APIKeyListOptions } from "./api/credentials.js";
+
+export {
+  listServers,
+  createServer,
+  startServer,
+  stopServer,
+  deleteServer,
+  stopInstance,
+  sendGlobalMessage,
+  createServerSnapshot,
+  deployServerSnapshot,
+} from "./api/instance.js";
+export type {
+  VirtualServer,
+  ServerListOptions,
+  ServerCreated,
+  ServerStopOptions,
+  ServerDeleteOptions,
+  ServerSnapshot,
+  ServerSnapshotOptions,
+  ServerSnapshotDeployOptions,
+  ChannelMapping,
+} from "./api/instance.js";
 export { applyChannelChanges } from "./api/command.js";
 export type {
   BatchOptions,

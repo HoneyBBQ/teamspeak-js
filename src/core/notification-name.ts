@@ -12,7 +12,7 @@
  * already pairs with its command. A server may send notifications this table
  * does not name, which is why `NotificationEvent.name` is not limited to it.
  */
-const notificationNameValues = {
+export const NotificationName = {
   /** `notifyapikeyadd`: Reply to apikeyadd: the new API key, with its id, scope and lifetime. */
   APIKeyAdd: "notifyapikeyadd",
   /** `notifyapikeylist`: Reply to apikeylist: one row per API key. */
@@ -105,8 +105,6 @@ const notificationNameValues = {
   FileListFinished: "notifyfilelistfinished",
   /** `notifyfiletransferlist`: Reply to ftlist: one row per running file transfer. */
   FileTransferList: "notifyfiletransferlist",
-  /** `notifyjoinstreamrequest`: A client asks to watch this client's stream, or, with `is_remove=1`, stops watching it. Sent to the stream's owner only. TeamSpeak 6 only. */
-  JoinStreamRequest: "notifyjoinstreamrequest",
   /** `notifymessage`: Reply to messageget: an offline message with its subject and body. */
   Message: "notifymessage",
   /** `notifymessagelist`: Reply to messagelist: one row per offline message in this client's inbox. */
@@ -121,20 +119,8 @@ const notificationNameValues = {
   PermGet: "notifypermget",
   /** `notifyplugincmd`: A plugin command another client sent with plugincmd, to this client's channel or to it directly. */
   PluginCmd: "notifyplugincmd",
-  /** `notify_presigned_urls`: Reply to s3ft_getpresignedurl: one row per presigned URL, with the `key` it is for. The URL is a credential for the file until it expires. TeamSpeak 6 only. */
-  PresignedURLs: "notify_presigned_urls",
-  /** `notify_s3ft_delete`: Reply to s3ft_deletefile and s3ft_deletefiles: `success` is 1 when the server deleted the file from its storage, 0 when it could not. TeamSpeak 6 only. */
-  S3FTDelete: "notify_s3ft_delete",
-  /** `notify_s3ft_file_list`: Reply to s3ft_list_files: the channel's files, as base64 JSON in `b64_json`, empty when there are none. TeamSpeak 6 only. */
-  S3FTFileList: "notify_s3ft_file_list",
-  /** `notify_s3ft_rename`: Reply to s3ft_renamefile and s3ft_renamefiles: `success` is 1 when the server renamed the file, for a batch the batch's last one, and 0 when it did not. TeamSpeak 6 only. */
-  S3FTRename: "notify_s3ft_rename",
-  /** `notify_s3ft_upload_done`: Reply to s3ft_upload_done_notification: `success` is 1 when the server read the channel's file list from its storage again, 0 when it could not. TeamSpeak 6 only. */
-  S3FTUploadDone: "notify_s3ft_upload_done",
   /** `notifyserverconnectioninfo`: Reply to serverrequestconnectioninfo: the virtual server's traffic and bandwidth statistics. */
   ServerConnectionInfo: "notifyserverconnectioninfo",
-  /** `notifyrespondjoinstreamrequest`: The stream owner's answer to this client's join request: `decision` 1 with the SDP `offer`, or 0. TeamSpeak 6 only. */
-  RespondJoinStreamRequest: "notifyrespondjoinstreamrequest",
   /** `notifyserveredited`: The virtual server's settings were edited, with who edited them and the settings that changed. */
   ServerEdited: "notifyserveredited",
   /** `notifyservergroupclientadded`: A client was added to a server group, with who added it. */
@@ -161,18 +147,6 @@ const notificationNameValues = {
   StartUpload: "notifystartupload",
   /** `notifystatusfiletransfer`: A file transfer ended or failed: it carries the status code and message for the transfer's client-side id. */
   StatusFileTransfer: "notifystatusfiletransfer",
-  /** `notifystreamclientjoined`: The stream owner accepted a viewer. Sent to the owner, the stream's other participants and the idle clients of the owner's channel. TeamSpeak 6 only. */
-  StreamClientJoined: "notifystreamclientjoined",
-  /** `notifystreamclientleft`: A viewer left a stream, or its connection ended. Sent to the owner and the accepted viewers, the one that left included. TeamSpeak 6 only. */
-  StreamClientLeft: "notifystreamclientleft",
-  /** `notifystreaminfo`: Reply to requeststreaminfo: one per stream the client runs, or one without an `id` when it runs none. TeamSpeak 6 only. */
-  StreamInfo: "notifystreaminfo",
-  /** `notifystreamsignaling`: A signalling message from the other end of a stream, a JSON string. TeamSpeak 6 only. */
-  StreamSignaling: "notifystreamsignaling",
-  /** `notifystreamstarted`: A client started a stream; sent to the clients of its channel, itself included. TeamSpeak 6 only. */
-  StreamStarted: "notifystreamstarted",
-  /** `notifystreamstopped`: A stream ended, with a numeric `reason`. Sent to the clients of the owner's channel and the stream's participants, not to the client that stopped it. TeamSpeak 6 only. */
-  StreamStopped: "notifystreamstopped",
   /** `notifytextmessage`: A text message arrived, to this client, its channel or the whole server, with who sent it. */
   TextMessage: "notifytextmessage",
   /** `notifytokenadd`: Reply to privilegekeyadd: the new privilege key. */
@@ -182,10 +156,7 @@ const notificationNameValues = {
   /** `notifytokenused`: A privilege key was used, with who used it and the groups it granted. */
   TokenUsed: "notifytokenused",
 } as const;
-
-/** The notification names; see {@link NotificationName}'s entries for what each carries. */
-export const NotificationName: typeof notificationNameValues =
-  /* @__PURE__ */ Object.freeze(notificationNameValues);
+Object.freeze(NotificationName);
 
 /** A notification name a TeamSpeak 3.13 or 6 server sends. */
 export type NotificationName = (typeof NotificationName)[keyof typeof NotificationName];

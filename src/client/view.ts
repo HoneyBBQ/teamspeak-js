@@ -2,7 +2,9 @@ import {
   ChannelTree,
   NotConnectedError,
   TeamspeakError,
+  asChannelGroupID,
   asChannelID,
+  asServerGroupID,
   type Channel,
   type ChannelCreatedEvent,
   type ChannelDeletedEvent,
@@ -21,8 +23,8 @@ import {
 import { parseIconID } from "../core/internal.js";
 import { abortReason } from "./abort.js";
 
-/** The values of the table below, before freezing. */
-const viewStatusValues = {
+/** Where a {@link ServerView} is in a connection's life. */
+export const ViewStatus = {
   /** This client has not tried to connect. */
   Empty: "empty",
   /**
@@ -38,37 +40,105 @@ const viewStatusValues = {
    */
   Stale: "stale",
 } as const;
-/**
- * Where a {@link ServerView} is in a connection's life.
- *
- * @experimental New in 1.x and may change in a minor release.
- */
-export const ViewStatus: typeof viewStatusValues = /* @__PURE__ */ Object.freeze(viewStatusValues);
-/**
- * One of {@link ViewStatus}.
- *
- * @experimental New in 1.x and may change in a minor release.
- */
+Object.freeze(ViewStatus);
+/** One of {@link ViewStatus}. */
 export type ViewStatus = (typeof ViewStatus)[keyof typeof ViewStatus];
 
-/**
- * What `viewReady` delivers.
- *
- * @experimental New in 1.x and may change in a minor release.
- */
+/** What `viewReady` delivers. */
 export interface ViewReadyEvent {
   /** The view's `revision` when it became live. */
   readonly revision: number;
 }
 
-/**
- * What `viewChanged` delivers.
- *
- * @experimental New in 1.x and may change in a minor release.
- */
+/** What `viewChanged` delivers. */
 export interface ViewChangedEvent {
   /** The view's `revision` when the event was delivered. */
   readonly revision: number;
+}
+
+/**
+ * The virtual server's mutable properties as {@link ServerView.server} holds
+ * them.
+ *
+ * Common fields are parsed into typed properties; every `virtualserver_*` wire
+ * field the view holds (including unknown or future keys, excluding live
+ * counters) is preserved verbatim under {@link ViewServer.raw}.
+ *
+ * Starts from what the server sends in `initserver`, follows announced
+ * `serverEdited` changes, and merges every `getServerVariables` answer. Fields
+ * the server has not yet reported (such as `reservedSlots` or
+ * `defaultChannelAdminGroup` before `getServerVariables`) are `undefined`.
+ */
+export interface ViewServer {
+  /** The virtual server's name (`virtualserver_name`); empty before the server has said. */
+  readonly name: string;
+  /** The virtual server's phonetic name (`virtualserver_name_phonetic`); empty when unset. */
+  readonly phoneticName: string;
+  /**
+   * The server's icon (`virtualserver_icon_id`), or `undefined` for none.
+   * Stored as the unsigned 32-bit CRC-32 value that names the icon file.
+   */
+  readonly iconID: IconID | undefined;
+  /** The host banner click-through URL (`virtualserver_hostbanner_url`), or `undefined` when unset. */
+  readonly bannerURL: string | undefined;
+  /** The host banner image URL (`virtualserver_hostbanner_gfx_url`), or `undefined` when unset. */
+  readonly bannerImageURL: string | undefined;
+  /**
+   * How the host banner image is fitted (`virtualserver_hostbanner_mode`);
+   * compare against `BannerMode`. `undefined` when not yet reported.
+   */
+  readonly bannerMode: number | undefined;
+  /**
+   * How often the client refreshes the host banner image, in milliseconds
+   * (`virtualserver_hostbanner_gfx_interval`, sent in seconds); `0` for no
+   * refresh, `undefined` when not yet reported.
+   */
+  readonly bannerIntervalMs: number | undefined;
+  /** The server's welcome message (`virtualserver_welcomemessage`); empty when unset. */
+  readonly welcomeMessage: string;
+  /** The maximum number of clients allowed (`virtualserver_maxclients`), or `undefined` when not yet reported. */
+  readonly maxClients: number | undefined;
+  /**
+   * The number of reserved slots (`virtualserver_reserved_slots`), or
+   * `undefined` when not yet reported (delivered by `getServerVariables`, not
+   * `initserver`).
+   */
+  readonly reservedSlots: number | undefined;
+  /**
+   * The server's global codec encryption mode
+   * (`virtualserver_codec_encryption_mode`); compare against
+   * `CodecEncryptionMode`. `undefined` when not yet reported.
+   */
+  readonly codecEncryptionMode: number | undefined;
+  /** The server's host message (`virtualserver_hostmessage`); empty when unset. */
+  readonly hostMessage: string;
+  /**
+   * How the host message is shown (`virtualserver_hostmessage_mode`); compare
+   * against `HostMessageMode`. `undefined` when not yet reported.
+   */
+  readonly hostMessageMode: number | undefined;
+  /** The tooltip text for the host button (`virtualserver_hostbutton_tooltip`); empty when unset. */
+  readonly hostButtonTooltip: string;
+  /** The URL opened when clicking the host button (`virtualserver_hostbutton_url`), or `undefined` when unset. */
+  readonly hostButtonURL: string | undefined;
+  /** The icon image URL for the host button (`virtualserver_hostbutton_gfx_url`), or `undefined` when unset. */
+  readonly hostButtonImageURL: string | undefined;
+  /** The default server group id (`virtualserver_default_server_group`), or `undefined` when unset or not yet reported. */
+  readonly defaultServerGroup: ServerGroupID | undefined;
+  /** The default channel group id (`virtualserver_default_channel_group`), or `undefined` when unset or not yet reported. */
+  readonly defaultChannelGroup: ChannelGroupID | undefined;
+  /**
+   * The default channel admin group id
+   * (`virtualserver_default_channel_admin_group`), or `undefined` when unset
+   * or not yet reported (delivered by `getServerVariables`, not `initserver`).
+   */
+  readonly defaultChannelAdminGroup: ChannelGroupID | undefined;
+  /**
+   * Every `virtualserver_*` wire property the view holds (excluding live
+   * counters), keyed by wire name as `getServerInfo` returns and
+   * `PropertyName` names, including unknown or future server keys.
+   */
+  readonly raw: Readonly<Record<string, string>>;
 }
 
 /**
@@ -106,9 +176,6 @@ export interface ViewChangedEvent {
  *   A change to a group's permissions is not announced, and is not in the view.
  * - The server's properties are exact for those the server announces when
  *   they change, and as of the last `getServerVariables` for the others.
- *
- * @experimental New in 1.x and may change in a minor release: the shape of the
- * view and its names are still settling.
  */
 export interface ServerView {
   /** Where the view is in the connection's life. */
@@ -183,9 +250,9 @@ export interface ServerView {
    */
   readonly groupsLoaded: boolean;
   /**
-   * The server's `virtualserver_*` properties by wire name, the keys
-   * `getServerInfo` returns and `PropertyName` names. A change makes the next
-   * read a new object.
+   * The virtual server's properties as the view holds them: typed fields for
+   * common settings plus `raw` for every `virtualserver_*` wire key. A change
+   * makes the next read a new object.
    *
    * It starts from what the server says on joining. It then follows the edits
    * the server announces, and merges every `getServerVariables` answer. The
@@ -196,24 +263,7 @@ export interface ServerView {
    * statistics that change by themselves (clients online, uptime, traffic) are
    * never held.
    */
-  readonly server: Readonly<Record<string, string>>;
-  /**
-   * The virtual server's name (`virtualserver_name`), as `server` holds it now;
-   * empty before the server has said.
-   */
-  readonly serverName: string;
-  /**
-   * The server's icon (`virtualserver_icon_id`) as `server` holds it now, or
-   * `undefined` for none. The server sends the icon's CRC32, sometimes as a
-   * negative 32-bit number; this is the unsigned value, which names the icon
-   * file.
-   */
-  readonly serverIconID: IconID | undefined;
-  /**
-   * The host banner image's URL (`virtualserver_hostbanner_gfx_url`) as
-   * `server` holds it now, or `undefined` when none is set.
-   */
-  readonly serverBannerImageURL: string | undefined;
+  readonly server: ViewServer;
 }
 
 /**
@@ -289,6 +339,76 @@ function serverEntries(
   );
 }
 
+const MAX_UINT64 = (1n << 64n) - 1n;
+
+function parseIntField(raw: Readonly<Record<string, string>>, key: string): number | undefined {
+  const value = raw[key];
+  if (value === undefined || !/^-?\d+$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
+function parseSecondsMs(raw: Readonly<Record<string, string>>, key: string): number | undefined {
+  const seconds = parseIntField(raw, key);
+  return seconds === undefined || seconds < 0 ? undefined : seconds * 1_000;
+}
+
+function parseOptionalURL(raw: Readonly<Record<string, string>>, key: string): string | undefined {
+  return raw[key]?.trim() || undefined;
+}
+
+function parseGroupID<T extends bigint>(
+  raw: Readonly<Record<string, string>>,
+  key: string,
+  brand: (value: bigint) => T,
+): T | undefined {
+  const value = raw[key];
+  if (value === undefined || !/^\d+$/.test(value)) return undefined;
+  const parsed = BigInt(value);
+  if (parsed <= 0n || parsed > MAX_UINT64) return undefined;
+  return brand(parsed);
+}
+
+function buildViewServer(raw: Readonly<Record<string, string>>): ViewServer {
+  const frozenRaw = Object.freeze({ ...raw });
+  return Object.freeze({
+    name: frozenRaw["virtualserver_name"] ?? "",
+    phoneticName: frozenRaw["virtualserver_name_phonetic"] ?? "",
+    iconID: parseIconID(frozenRaw["virtualserver_icon_id"]),
+    bannerURL: parseOptionalURL(frozenRaw, "virtualserver_hostbanner_url"),
+    bannerImageURL: parseOptionalURL(frozenRaw, "virtualserver_hostbanner_gfx_url"),
+    bannerMode: parseIntField(frozenRaw, "virtualserver_hostbanner_mode"),
+    bannerIntervalMs: parseSecondsMs(frozenRaw, "virtualserver_hostbanner_gfx_interval"),
+    welcomeMessage: frozenRaw["virtualserver_welcomemessage"] ?? "",
+    maxClients: parseIntField(frozenRaw, "virtualserver_maxclients"),
+    reservedSlots: parseIntField(frozenRaw, "virtualserver_reserved_slots"),
+    codecEncryptionMode: parseIntField(frozenRaw, "virtualserver_codec_encryption_mode"),
+    hostMessage: frozenRaw["virtualserver_hostmessage"] ?? "",
+    hostMessageMode: parseIntField(frozenRaw, "virtualserver_hostmessage_mode"),
+    hostButtonTooltip: frozenRaw["virtualserver_hostbutton_tooltip"] ?? "",
+    hostButtonURL: parseOptionalURL(frozenRaw, "virtualserver_hostbutton_url"),
+    hostButtonImageURL: parseOptionalURL(frozenRaw, "virtualserver_hostbutton_gfx_url"),
+    defaultServerGroup: parseGroupID(
+      frozenRaw,
+      "virtualserver_default_server_group",
+      asServerGroupID,
+    ),
+    defaultChannelGroup: parseGroupID(
+      frozenRaw,
+      "virtualserver_default_channel_group",
+      asChannelGroupID,
+    ),
+    defaultChannelAdminGroup: parseGroupID(
+      frozenRaw,
+      "virtualserver_default_channel_admin_group",
+      asChannelGroupID,
+    ),
+    raw: frozenRaw,
+  });
+}
+
+const EMPTY_VIEW_SERVER: ViewServer = buildViewServer({});
+
 /** Whether two records hold the same values under the same keys. */
 function sameRecord(a: object, b: object): boolean {
   const left = Object.entries(a);
@@ -349,7 +469,7 @@ export class ViewStore {
   #channelGroups: ReadonlyMap<ChannelGroupID, ChannelGroup> = new Map();
   #serverGroupsSeen = false;
   #channelGroupsSeen = false;
-  #server: Readonly<Record<string, string>> = {};
+  #server: ViewServer = EMPTY_VIEW_SERVER;
   /** The revision `viewReady` or `viewChanged` last reported. */
   #announced = 0;
   #changed: () => void;
@@ -415,15 +535,6 @@ export class ViewStore {
       get server() {
         return store.#server;
       },
-      get serverName() {
-        return store.#server["virtualserver_name"] ?? "";
-      },
-      get serverIconID() {
-        return parseIconID(store.#server["virtualserver_icon_id"]);
-      },
-      get serverBannerImageURL() {
-        return store.#server["virtualserver_hostbanner_gfx_url"]?.trim() || undefined;
-      },
     };
   }
 
@@ -436,7 +547,7 @@ export class ViewStore {
     this.#channelGroups = new Map();
     this.#serverGroupsSeen = false;
     this.#channelGroupsSeen = false;
-    this.#server = {};
+    this.#server = EMPTY_VIEW_SERVER;
     this.#status = "loading";
     this.#bump();
   }
@@ -579,8 +690,8 @@ export class ViewStore {
 
   #mergeServer(entries: ReadonlyArray<[string, string]>): void {
     if (!this.#accepting()) return;
-    if (entries.every(([key, value]) => this.#server[key] === value)) return;
-    this.#server = { ...this.#server, ...Object.fromEntries(entries) };
+    if (entries.every(([key, value]) => this.#server.raw[key] === value)) return;
+    this.#server = buildViewServer({ ...this.#server.raw, ...Object.fromEntries(entries) });
     this.#bump();
   }
 

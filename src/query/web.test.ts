@@ -17,7 +17,7 @@ import {
 } from "@honeybbq/teamspeak";
 import { QueryClient } from "./client.js";
 import { GuestAccessError } from "./errors.js";
-import { WebQueryHttpError, WebQueryTransport } from "./web.js";
+import { WebQueryHttpError, WebQueryTransport, webQuery } from "./web.js";
 import type { QueryTransport } from "./transport.js";
 
 /**
@@ -30,7 +30,7 @@ import type { QueryTransport } from "./transport.js";
  */
 async function webClient(transport: WebQueryTransport, calls: Call[]): Promise<QueryClient> {
   const client = new QueryClient({
-    transport: { kind: "custom", open: async (): Promise<QueryTransport> => transport },
+    transport: { open: async (): Promise<QueryTransport> => transport },
   });
   await client.connect();
   calls.length = 0;
@@ -378,7 +378,7 @@ describe("WebQueryTransport", () => {
         { status: 401 },
       )) as unknown as typeof fetch;
     const client = new QueryClient({
-      transport: { kind: "web", url: "http://h", guest: true, fetch: refusing },
+      transport: webQuery({ url: "http://h", guest: true, fetch: refusing }),
     });
     const failure = await client.connect().then(
       () => undefined,
@@ -400,7 +400,7 @@ describe("WebQueryTransport", () => {
           status: 401,
         })) as unknown as typeof fetch;
       const client = new QueryClient({
-        transport: { kind: "web", url: "http://h", apiKey, fetch: refusing },
+        transport: webQuery({ url: "http://h", apiKey, fetch: refusing }),
       });
       const failure = await client.connect().then(
         () => undefined,

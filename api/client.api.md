@@ -26,31 +26,25 @@ import type { CommandExecutor } from '@honeybbq/teamspeak';
 import type { CommandMiddleware } from '@honeybbq/teamspeak';
 import { CommandOptions } from '@honeybbq/teamspeak';
 import type { CommandRequest } from '@honeybbq/teamspeak';
-import { Duplex } from 'node:stream';
-import type { FileDownloadInfo } from '@honeybbq/teamspeak';
-import type { FileDownloadOptions } from '@honeybbq/teamspeak';
-import type { FileUploadInfo } from '@honeybbq/teamspeak';
-import type { FileUploadOptions } from '@honeybbq/teamspeak';
 import { IconID } from '@honeybbq/teamspeak';
 import type { LineMiddleware } from '@honeybbq/teamspeak';
 import { Listener } from '@honeybbq/teamspeak';
 import type { Logger } from '@honeybbq/teamspeak';
 import type { PluginCommandEvent } from '@honeybbq/teamspeak';
 import type { PokeEvent } from '@honeybbq/teamspeak';
-import { Readable } from 'node:stream';
 import type { ReconnectOptions } from '@honeybbq/teamspeak';
 import type { ServerEventMap } from '@honeybbq/teamspeak';
-import { ServerFamily } from '@honeybbq/teamspeak';
+import type { ServerFamily } from '@honeybbq/teamspeak';
 import { ServerGroup } from '@honeybbq/teamspeak';
 import { ServerGroupID } from '@honeybbq/teamspeak';
-import { ServerID } from '@honeybbq/teamspeak';
+import type { ServerID } from '@honeybbq/teamspeak';
 import type { SessionEventMap } from '@honeybbq/teamspeak';
 import { TeamspeakError } from '@honeybbq/teamspeak';
 import { TracingChannel } from 'node:diagnostics_channel';
 import { UID } from '@honeybbq/teamspeak';
+import type { UIDAlgorithm } from '@honeybbq/teamspeak';
 import { Unsubscribe } from '@honeybbq/teamspeak';
 import type { VoiceDataEvent } from '@honeybbq/teamspeak';
-import { Writable } from 'node:stream';
 
 // @public
 export interface AddrResolver {
@@ -75,14 +69,10 @@ export interface AttemptInfo {
 }
 
 // @public
-export interface AvatarTransferOptions extends CommandOptions, Pick<FileTransferOptions, "idleTimeoutMs" | "trace"> {
-    readonly maxSize?: number | undefined;
-}
-
-// @public
 export class Client implements CommandExecutor, AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
     constructor(identity: Identity, addr: string, nickname: string, options?: ClientOptions);
+    get address(): string;
     get channelID(): ChannelID;
     get clientID(): ClientID;
     connect(options?: {
@@ -92,7 +82,6 @@ export class Client implements CommandExecutor, AsyncDisposable {
         readonly signal?: AbortSignal | undefined;
         readonly reasonMessage?: string | undefined;
     }): Promise<void>;
-    downloadFileData(host: string, info: FileDownloadInfo, dest: Writable, options?: Pick<FileTransferOptions, "signal" | "trace" | "idleTimeoutMs">): Promise<void>;
     events<K extends keyof EventMap>(event: K, options?: {
         readonly signal?: AbortSignal | undefined;
     }): EventIterator<EventMap[K]>;
@@ -100,9 +89,9 @@ export class Client implements CommandExecutor, AsyncDisposable {
     execNoWait(command: string, options?: {
         readonly signal?: AbortSignal | undefined;
     }): Promise<void>;
-    get host(): string;
     on<K extends keyof EventMap>(event: K, listener: Listener<EventMap, K>): Unsubscribe;
     once<K extends keyof EventMap>(event: K, listener: Listener<EventMap, K>): Unsubscribe;
+    get remoteHost(): string | undefined;
     get roundTrip(): RoundTripEstimate | undefined;
     send(request: CommandRequest, options?: CommandOptions): Promise<Record<string, string>[]>;
     sendGroupWhisper(data: Uint8Array, target: GroupWhisperTarget, codec: Codec, options?: VoiceOptions): void;
@@ -112,7 +101,6 @@ export class Client implements CommandExecutor, AsyncDisposable {
     get session(): number;
     get status(): ClientStatus;
     get uid(): UID;
-    uploadFileData(host: string, info: FileUploadInfo, data: Readable, options?: Pick<FileTransferOptions, "signal" | "trace" | "idleTimeoutMs">): Promise<void>;
     get view(): ServerView;
 }
 
@@ -122,7 +110,6 @@ export interface ClientOptions {
     readonly defaultChannel?: string | undefined;
     readonly defaultChannelPassword?: string | undefined;
     readonly eventMiddleware?: readonly EventMiddleware[] | undefined;
-    readonly fileTransferSocketFactory?: FileTransferSocketFactory | undefined;
     readonly lineMiddleware?: readonly LineMiddleware[] | undefined;
     readonly logger?: Logger | undefined;
     readonly metaData?: string | undefined;
@@ -163,14 +150,6 @@ export interface CommandTrace {
 }
 
 // @public
-export function completeS3FileUpload(client: Client, info: S3FileUploadInfo, options?: CompleteS3UploadOptions): Promise<void>;
-
-// @public
-export interface CompleteS3UploadOptions extends S3FileOptions {
-    readonly etag?: string | undefined;
-}
-
-// @public
 export interface ConnectDoneInfo extends AttemptInfo {
     readonly durationMs: number;
     readonly localAddr: string;
@@ -191,20 +170,15 @@ export class ConnectionTimeoutError extends TeamspeakError {
     static readonly kind: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "connectPhaseValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const ConnectPhase: typeof connectPhaseValues;
-
-// @public
-export type ConnectPhase = (typeof ConnectPhase)[keyof typeof ConnectPhase];
-
-// @public
-const connectPhaseValues: {
+export const ConnectPhase: {
     readonly Open: "open";
     readonly Handshake: "handshake";
     readonly Join: "join";
 };
+
+// @public
+export type ConnectPhase = (typeof ConnectPhase)[keyof typeof ConnectPhase];
 
 // @public
 export interface ConnectStartInfo extends AttemptInfo {
@@ -228,13 +202,7 @@ export interface DatagramSocket {
 }
 
 // @public
-export function defaultShouldRetry(error: Error): boolean;
-
-// @public
-export function deleteS3File(client: Client, channelID: ChannelID, paths: string | readonly string[], options?: S3FileOptions): Promise<void>;
-
-// @public
-export function dialFileTransfer(host: string, port: number, key: string, options?: FileTransferOptions): Promise<Duplex>;
+export function defaultClientShouldRetry(error: Error): boolean;
 
 // @public
 export interface DisconnectDoneInfo {
@@ -245,53 +213,6 @@ export interface DisconnectDoneInfo {
 // @public
 export interface DisconnectStartInfo {
 }
-
-// @public
-export function downloadAvatar(client: Client, uid: UID | string, options?: AvatarTransferOptions): Promise<Uint8Array | undefined>;
-
-// @public
-export function downloadFile(client: CommandExecutor, channelID: ChannelID, path: string, options: DownloadFileOptions & {
-    readonly dest: Writable;
-}): Promise<void>;
-
-// @public (undocumented)
-export function downloadFile(client: CommandExecutor, channelID: ChannelID, path: string, options?: DownloadFileOptions): Promise<Uint8Array>;
-
-// @public
-export function downloadFileData(host: string, info: FileDownloadInfo, dest: Writable, options?: FileTransferOptions): Promise<void>;
-
-// @public
-export interface DownloadFileOptions extends FileDownloadOptions, FileTransferOptions {
-    readonly dest?: Writable | undefined;
-    readonly host?: string | undefined;
-    readonly maxSize?: number | undefined;
-}
-
-// @public
-export function downloadIcon(client: Client, id: IconID, options?: AvatarTransferOptions): Promise<Uint8Array | undefined>;
-
-// @public
-export function downloadS3Avatar(client: Client, uid: UID | string, options?: S3AvatarOptions): Promise<Uint8Array | undefined>;
-
-// @public
-export function downloadS3File(client: Client, channelID: ChannelID, path: string, options: DownloadS3FileOptions & {
-    readonly dest: Writable;
-}): Promise<void>;
-
-// @public
-export function downloadS3File(client: Client, channelID: ChannelID, path: string, options?: DownloadS3FileOptions): Promise<Uint8Array>;
-
-// @public
-export function downloadS3FileData(info: S3FileDownloadInfo, dest: Writable, options?: S3DownloadDataOptions): Promise<void>;
-
-// @public
-export interface DownloadS3FileOptions extends S3FileOptions, S3DownloadDataOptions {
-    readonly dest?: Writable | undefined;
-    readonly maxSize?: number | undefined;
-}
-
-// @public
-export function downloadS3Icon(client: Client, id: IconID, options?: S3AvatarOptions): Promise<Uint8Array | undefined>;
 
 // @public
 export interface EventIterator<T> extends AsyncIterableIterator<T> {
@@ -318,16 +239,8 @@ export interface EventMap extends ServerEventMap, SessionEventMap {
 // @public
 export type EventMiddleware = (next: (event: ServerEvent) => void) => (event: ServerEvent) => void;
 
-// Warning: (ae-forgotten-export) The symbol "eventNameValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const EventName: typeof eventNameValues;
-
-// @public
-export type EventName = (typeof EventName)[keyof typeof EventName];
-
-// @public
-const eventNameValues: {
+export const EventName: {
     readonly TextMessage: "textMessage";
     readonly ClientEnter: "clientEnter";
     readonly ClientLeave: "clientLeave";
@@ -359,77 +272,7 @@ const eventNameValues: {
 };
 
 // @public
-export interface FileTransferDialDoneInfo {
-    readonly addr: string;
-    readonly durationMs: number;
-    readonly localAddr: string;
-}
-
-// @public
-export interface FileTransferDialStartInfo {
-    readonly addr: string;
-}
-
-// @public
-export interface FileTransferDoneInfo {
-    readonly bytes: number;
-    readonly durationMs: number;
-}
-
-// @public
-export class FileTransferError extends TeamspeakError {
-    constructor(message: string, options?: ErrorOptions);
-    // (undocumented)
-    static readonly kind: string;
-}
-
-// @public
-export interface FileTransferFailedInfo {
-    readonly bytes: number;
-    readonly durationMs: number;
-    readonly error: unknown;
-    readonly stage: FileTransferStage;
-}
-
-// @public
-export interface FileTransferOptions {
-    readonly idleTimeoutMs?: number | undefined;
-    readonly signal?: AbortSignal | undefined;
-    readonly socketFactory?: FileTransferSocketFactory | undefined;
-    readonly trace?: FileTransferTrace | undefined;
-}
-
-// @public
-export interface FileTransferProgressInfo {
-    readonly bytes: number;
-    readonly total: number;
-}
-
-// @public
-export type FileTransferSocketFactory = (host: string, port: number) => Duplex;
-
-// Warning: (ae-forgotten-export) The symbol "fileTransferStageValues" needs to be exported by the entry point index.d.ts
-//
-// @public
-export const FileTransferStage: typeof fileTransferStageValues;
-
-// @public
-export type FileTransferStage = (typeof FileTransferStage)[keyof typeof FileTransferStage];
-
-// @public
-const fileTransferStageValues: {
-    readonly Dial: "dial";
-    readonly Transfer: "transfer";
-};
-
-// @public
-export interface FileTransferTrace {
-    readonly dialDone?: (info: FileTransferDialDoneInfo) => void;
-    readonly dialStart?: (info: FileTransferDialStartInfo) => void;
-    readonly done?: (info: FileTransferDoneInfo) => void;
-    readonly failed?: (info: FileTransferFailedInfo) => void;
-    readonly progress?: (info: FileTransferProgressInfo) => void;
-}
+export type EventName = (typeof EventName)[keyof typeof EventName];
 
 // @public
 export function generateIdentity(targetLevel: number, options?: {
@@ -445,16 +288,8 @@ export function getChannelDescription(client: Client, cid: ChannelID, options?: 
 // @public
 export function getServerVariables(client: Client, options?: CommandOptions): Promise<Readonly<Record<string, string>>>;
 
-// Warning: (ae-forgotten-export) The symbol "groupWhisperScopeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const GroupWhisperScope: typeof groupWhisperScopeValues;
-
-// @public
-export type GroupWhisperScope = (typeof GroupWhisperScope)[keyof typeof GroupWhisperScope];
-
-// @public
-const groupWhisperScopeValues: {
+export const GroupWhisperScope: {
     readonly AllChannels: 0;
     readonly CurrentChannel: 1;
     readonly ParentChannel: 2;
@@ -463,6 +298,9 @@ const groupWhisperScopeValues: {
     readonly CompleteChannelFamily: 5;
     readonly Subchannels: 6;
 };
+
+// @public
+export type GroupWhisperScope = (typeof GroupWhisperScope)[keyof typeof GroupWhisperScope];
 
 // @public
 export type GroupWhisperTarget = {
@@ -478,21 +316,16 @@ export type GroupWhisperTarget = {
     readonly scope: GroupWhisperScope;
 };
 
-// Warning: (ae-forgotten-export) The symbol "groupWhisperTypeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const GroupWhisperType: typeof groupWhisperTypeValues;
-
-// @public
-export type GroupWhisperType = (typeof GroupWhisperType)[keyof typeof GroupWhisperType];
-
-// @public
-const groupWhisperTypeValues: {
+export const GroupWhisperType: {
     readonly ServerGroup: 0;
     readonly ChannelGroup: 1;
     readonly ChannelCommander: 2;
     readonly AllClients: 3;
 };
+
+// @public
+export type GroupWhisperType = (typeof GroupWhisperType)[keyof typeof GroupWhisperType];
 
 // @public
 export interface HandshakeDoneInfo extends AttemptInfo {
@@ -534,12 +367,6 @@ export interface IncomingTrace {
 }
 
 // @public
-export function initS3FileDownload(client: Client, channelID: ChannelID, path: string, options?: S3FileOptions): Promise<S3FileDownloadInfo>;
-
-// @public
-export function initS3FileUpload(client: Client, channelID: ChannelID, path: string, size: bigint, options?: S3FileOptions): Promise<S3FileUploadInfo>;
-
-// @public
 export class InvalidAddressError extends TeamspeakError {
     constructor(address: string, reason: string);
     readonly address: string;
@@ -553,9 +380,6 @@ export class InvalidIdentityError extends TeamspeakError {
     // (undocumented)
     static readonly kind: string;
 }
-
-// @public
-export function listS3Files(client: Client, channelID: ChannelID, options?: S3FileOptions): Promise<S3FileEntry[]>;
 
 // @public
 export function lookupTSDNS(server: string, host: string, options?: {
@@ -608,18 +432,6 @@ export class RemovedError extends TeamspeakError {
 }
 
 // @public
-export function removeS3Avatar(client: Client, options?: CommandOptions): Promise<void>;
-
-// @public
-export function removeS3Icon(client: Client, id: IconID, options?: CommandOptions): Promise<void>;
-
-// @public
-export function renameS3File(client: Client, channelID: ChannelID, oldPath: string, newPath: string, options?: S3FileOptions): Promise<void>;
-
-// @public
-export function renameS3Files(client: Client, channelID: ChannelID, renames: readonly S3FileRename[], options?: S3FileOptions): Promise<void>;
-
-// @public
 export interface ResolvedAddr {
     readonly addr: string;
     readonly expiry?: Date | undefined;
@@ -654,21 +466,16 @@ export interface ResolverOptions {
     }) => Promise<readonly SrvRecord[]>) | undefined;
 }
 
-// Warning: (ae-forgotten-export) The symbol "resolveSourceValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const ResolveSource: typeof resolveSourceValues;
-
-// @public
-export type ResolveSource = (typeof ResolveSource)[keyof typeof ResolveSource];
-
-// @public
-const resolveSourceValues: {
+export const ResolveSource: {
     readonly SRV: "SRV";
     readonly TSDNSSRV: "TSDNS-SRV";
     readonly TSDNSDirect: "TSDNS-Direct";
     readonly Direct: "Direct";
 };
+
+// @public
+export type ResolveSource = (typeof ResolveSource)[keyof typeof ResolveSource];
 
 // @public
 export interface ResolveStartInfo extends AttemptInfo {
@@ -679,81 +486,6 @@ export interface ResolveStartInfo extends AttemptInfo {
 export interface RoundTripEstimate {
     readonly deviationMs: number;
     readonly meanMs: number;
-}
-
-// @public
-export interface S3AvatarOptions extends CommandOptions, S3TransferOptions {
-}
-
-// @public
-export interface S3DownloadDataOptions extends S3TransferOptions {
-    readonly seekPosition?: bigint | undefined;
-}
-
-// @public
-export interface S3FileDownloadInfo {
-    readonly channelID: ChannelID;
-    readonly path: string;
-    readonly url: string;
-}
-
-// @public
-export interface S3FileEntry {
-    readonly modifiedAt: Date | undefined;
-    readonly path: string;
-    readonly size: bigint;
-}
-
-// @public
-export interface S3FileOptions extends CommandOptions {
-    readonly password?: string | undefined;
-}
-
-// @public
-export interface S3FileRename {
-    readonly newPath: string;
-    readonly oldPath: string;
-}
-
-// @public
-export interface S3FileUploadInfo {
-    readonly channelID: ChannelID;
-    readonly path: string;
-    readonly size: bigint;
-    readonly url: string;
-}
-
-// @public
-export class S3TransferError extends FileTransferError {
-    constructor(message: string, options?: ErrorOptions & {
-        readonly status?: number | undefined;
-        readonly code?: string | undefined;
-    });
-    readonly code: string | undefined;
-    // (undocumented)
-    static readonly kind: string;
-    readonly status: number | undefined;
-}
-
-// @public
-export interface S3TransferOptions {
-    readonly fetch?: typeof globalThis.fetch | undefined;
-    readonly signal?: AbortSignal | undefined;
-}
-
-// @public
-export class S3UnsupportedError extends TeamspeakError {
-    constructor(family: ServerFamily, version: string, extensions: readonly string[]);
-    readonly extensions: readonly string[];
-    readonly family: ServerFamily;
-    // (undocumented)
-    static readonly kind: string;
-    readonly version: string;
-}
-
-// @public
-export interface S3UploadResult {
-    readonly etag?: string | undefined;
 }
 
 // @public
@@ -794,11 +526,8 @@ export interface ServerView {
     path(id: ChannelID): readonly Channel[];
     readonly revision: number;
     readonly self: ClientEntry | undefined;
-    readonly server: Readonly<Record<string, string>>;
-    readonly serverBannerImageURL: string | undefined;
+    readonly server: ViewServer;
     readonly serverGroups: ReadonlyMap<ServerGroupID, ServerGroup>;
-    readonly serverIconID: IconID | undefined;
-    readonly serverName: string;
     readonly status: ViewStatus;
     whenReady(options?: {
         readonly signal?: AbortSignal | undefined;
@@ -823,6 +552,9 @@ export interface SessionStartInfo extends AttemptInfo {
 }
 
 // @public
+export function setQueryLogin(client: Client, name: string, options?: CommandOptions): Promise<string>;
+
+// @public
 export type SocketFactory = (family: 4 | 6) => DatagramSocket;
 
 // @public
@@ -838,23 +570,6 @@ export function subscribeAllChannels(client: Client, options?: CommandOptions): 
 
 // @public
 export function subscribeChannel(client: Client, cid: ChannelID, options?: CommandOptions): Promise<void>;
-
-// Warning: (ae-forgotten-export) The symbol "uidAlgorithmValues" needs to be exported by the entry point index.d.ts
-//
-// @public
-export const UIDAlgorithm: typeof uidAlgorithmValues;
-
-// @public
-export type UIDAlgorithm = (typeof UIDAlgorithm)[keyof typeof UIDAlgorithm];
-
-// @public
-export function uidAlgorithmForVersion(version: string): UIDAlgorithm;
-
-// @public
-const uidAlgorithmValues: {
-    readonly SHA1: "sha1";
-    readonly SHA256: "sha256";
-};
 
 // @public
 export function uidFromPublicKey(publicKey: string, algorithm: UIDAlgorithm): UID;
@@ -872,41 +587,6 @@ export function unsubscribeAllChannels(client: Client, options?: CommandOptions)
 export function unsubscribeChannel(client: Client, cid: ChannelID, options?: CommandOptions): Promise<void>;
 
 // @public
-export function uploadAvatar(client: Client, data: Uint8Array, options?: AvatarTransferOptions): Promise<string>;
-
-// @public
-export function uploadFile(client: CommandExecutor, channelID: ChannelID, path: string, data: Uint8Array | Readable, options?: UploadFileOptions): Promise<void>;
-
-// @public
-export function uploadFileData(host: string, info: FileUploadInfo, data: Readable, options?: FileTransferOptions): Promise<void>;
-
-// @public
-export interface UploadFileOptions extends FileUploadOptions, FileTransferOptions {
-    readonly host?: string | undefined;
-    readonly size?: bigint | number | undefined;
-}
-
-// @public
-export function uploadIcon(client: Client, data: Uint8Array, options?: AvatarTransferOptions): Promise<IconID>;
-
-// @public
-export function uploadS3Avatar(client: Client, data: Uint8Array, options?: S3AvatarOptions): Promise<string>;
-
-// @public
-export function uploadS3File(client: Client, channelID: ChannelID, path: string, data: Uint8Array | Blob | Readable, options?: UploadS3FileOptions): Promise<void>;
-
-// @public
-export function uploadS3FileData(info: S3FileUploadInfo, data: Uint8Array | Blob | Readable, options?: S3TransferOptions): Promise<S3UploadResult>;
-
-// @public
-export interface UploadS3FileOptions extends S3FileOptions, S3TransferOptions {
-    readonly size?: bigint | number | undefined;
-}
-
-// @public
-export function uploadS3Icon(client: Client, data: Uint8Array, options?: S3AvatarOptions): Promise<IconID>;
-
-// @public
 export function verifyChannelPassword(client: Client, cid: ChannelID, password: string, options?: CommandOptions): Promise<boolean>;
 
 // @public
@@ -922,21 +602,40 @@ export interface ViewReadyEvent {
     readonly revision: number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "viewStatusValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const ViewStatus: typeof viewStatusValues;
+export interface ViewServer {
+    readonly bannerImageURL: string | undefined;
+    readonly bannerIntervalMs: number | undefined;
+    readonly bannerMode: number | undefined;
+    readonly bannerURL: string | undefined;
+    readonly codecEncryptionMode: number | undefined;
+    readonly defaultChannelAdminGroup: ChannelGroupID | undefined;
+    readonly defaultChannelGroup: ChannelGroupID | undefined;
+    readonly defaultServerGroup: ServerGroupID | undefined;
+    readonly hostButtonImageURL: string | undefined;
+    readonly hostButtonTooltip: string;
+    readonly hostButtonURL: string | undefined;
+    readonly hostMessage: string;
+    readonly hostMessageMode: number | undefined;
+    readonly iconID: IconID | undefined;
+    readonly maxClients: number | undefined;
+    readonly name: string;
+    readonly phoneticName: string;
+    readonly raw: Readonly<Record<string, string>>;
+    readonly reservedSlots: number | undefined;
+    readonly welcomeMessage: string;
+}
 
 // @public
-export type ViewStatus = (typeof ViewStatus)[keyof typeof ViewStatus];
-
-// @public
-const viewStatusValues: {
+export const ViewStatus: {
     readonly Empty: "empty";
     readonly Loading: "loading";
     readonly Live: "live";
     readonly Stale: "stale";
 };
+
+// @public
+export type ViewStatus = (typeof ViewStatus)[keyof typeof ViewStatus];
 
 // @public
 export interface VoiceOptions {

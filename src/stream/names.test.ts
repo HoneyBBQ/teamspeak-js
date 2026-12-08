@@ -10,7 +10,9 @@ import {
   PublishedStreamEventName,
   type PublishedStreamEvents,
   StreamAccessibility,
+  StreamCommandName,
   StreamEndCause,
+  StreamNotificationName,
   StreamSource,
   StreamTransport,
   StreamWarningCode,
@@ -88,5 +90,60 @@ describe("value tables", () => {
     >();
     expectTypeOf<StreamWarningCode>().toEqualTypeOf<"offer-without-audio">();
     expectTypeOf<StreamStoppedEvent["cause"]>().toEqualTypeOf<"server" | "stopped" | "gone">();
+  });
+});
+
+describe("protocol name tables", () => {
+  it("StreamCommandName is frozen and matches the exact wire command names", () => {
+    expect(Object.isFrozen(StreamCommandName)).toBe(true);
+    expect(StreamCommandName).toEqual({
+      JoinStreamRequest: "joinstreamrequest",
+      RequestStreamInfo: "requeststreaminfo",
+      RespondJoinStreamRequest: "respondjoinstreamrequest",
+      SetupStream: "setupstream",
+      StopStream: "stopstream",
+      StreamSignaling: "streamsignaling",
+    });
+    expect(new Set(Object.values(StreamCommandName)).size).toBe(
+      Object.keys(StreamCommandName).length,
+    );
+    expectTypeOf<StreamCommandName>().toEqualTypeOf<
+      | "joinstreamrequest"
+      | "requeststreaminfo"
+      | "respondjoinstreamrequest"
+      | "setupstream"
+      | "stopstream"
+      | "streamsignaling"
+    >();
+  });
+
+  it("StreamNotificationName is frozen and matches the exact wire notification names", () => {
+    expect(Object.isFrozen(StreamNotificationName)).toBe(true);
+    expect(StreamNotificationName).toEqual({
+      JoinStreamRequest: "notifyjoinstreamrequest",
+      RespondJoinStreamRequest: "notifyrespondjoinstreamrequest",
+      StreamClientJoined: "notifystreamclientjoined",
+      StreamClientLeft: "notifystreamclientleft",
+      StreamInfo: "notifystreaminfo",
+      StreamSignaling: "notifystreamsignaling",
+      StreamStarted: "notifystreamstarted",
+      StreamStopped: "notifystreamstopped",
+    });
+    for (const [key, value] of Object.entries(StreamNotificationName)) {
+      expect(value).toBe(`notify${key.toLowerCase()}`);
+    }
+    expect(new Set(Object.values(StreamNotificationName)).size).toBe(
+      Object.keys(StreamNotificationName).length,
+    );
+    expectTypeOf<StreamNotificationName>().toEqualTypeOf<
+      | "notifyjoinstreamrequest"
+      | "notifyrespondjoinstreamrequest"
+      | "notifystreamclientjoined"
+      | "notifystreamclientleft"
+      | "notifystreaminfo"
+      | "notifystreamsignaling"
+      | "notifystreamstarted"
+      | "notifystreamstopped"
+    >();
   });
 });

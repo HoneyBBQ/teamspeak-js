@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { CommandTracker, appendReturnCode } from "./commands.js";
-import { responseSpec } from "../core/internal.js";
+import { getVoiceResponse, responseSpec, withVoiceResponse } from "../core/internal.js";
+import type { ResponseSpec } from "../core/internal.js";
+import type { CommandRequest } from "@honeybbq/teamspeak";
 import { NotConnectedError, ServerError } from "@honeybbq/teamspeak";
 
 /** A tracker past the welcome sequence, as it is once a session is up. */
@@ -288,7 +290,9 @@ describe("CommandTracker", () => {
   });
 
   describe("answers matched on the return_code", () => {
-    const setup = responseSpec("setupstream");
+    const setup: ResponseSpec = {
+      correlated: { notifications: ["notifystreamstarted"], key: "return_code" },
+    };
     const announce = (rc: number | undefined, id = "s"): Record<string, string> =>
       rc === undefined ? { id, clid: "7" } : { id, clid: "7", return_code: String(rc) };
 
@@ -384,9 +388,27 @@ describe("CommandTracker", () => {
   // Measured on 6.0.0-beta13.1: a presign answer comes ahead of the `error`;
   // an upload-done or delete answer is the last line, no `error` after it.
   describe("S3 file transfer answers", () => {
+    const presignSpec: ResponseSpec = {
+      correlated: { notifications: ["notify_presigned_urls"], key: "return_code" },
+    };
+    const uploadDoneSpec: ResponseSpec = {
+      correlated: {
+        notifications: ["notify_s3ft_upload_done"],
+        key: "return_code",
+        endsCommand: true,
+      },
+    };
+    const deleteSpec: ResponseSpec = {
+      correlated: {
+        notifications: ["notify_s3ft_delete"],
+        key: "return_code",
+        endsCommand: true,
+      },
+    };
+
     it("takes a presign answer that comes ahead of the error", async () => {
       const t = ready();
-      const [rc, done] = t.register(responseSpec("s3ft_getpresignedurl"));
+      const [rc, done] = t.register(presignSpec);
       t.offerCorrelated("notify_presigned_urls", { return_code: String(rc), url: "u", key: "/k" });
       t.resolve(rc, null);
 
@@ -395,7 +417,7 @@ describe("CommandTracker", () => {
 
     it("settles on an answer that ends the command", async () => {
       const t = ready();
-      const [rc, done] = t.register(responseSpec("s3ft_upload_done_notification"));
+      const [rc, done] = t.register(uploadDoneSpec);
       t.offerCorrelated("notify_s3ft_upload_done", { success: "1", return_code: String(rc) });
 
       const { err, data } = await done;
@@ -405,7 +427,7 @@ describe("CommandTracker", () => {
 
     it("settles a refused delete on its error", async () => {
       const t = ready();
-      const [rc, done] = t.register(responseSpec("s3ft_deletefile"));
+      const [rc, done] = t.register(deleteSpec);
       t.resolve(rc, new ServerError(2568, "insufficient client permissions"));
 
       expect((await done).err).toBeInstanceOf(ServerError);
@@ -414,8 +436,8 @@ describe("CommandTracker", () => {
     // Two deletes in flight: each answer names its own command.
     it("gives each answer to the command whose number it echoes", async () => {
       const t = ready();
-      const [first, firstDone] = t.register(responseSpec("s3ft_deletefile"));
-      const [second, secondDone] = t.register(responseSpec("s3ft_deletefile"));
+      const [first, firstDone] = t.register(deleteSpec);
+      const [second, secondDone] = t.register(deleteSpec);
       t.offerCorrelated("notify_s3ft_delete", { success: "0", return_code: String(second) });
       t.offerCorrelated("notify_s3ft_delete", { success: "1", return_code: String(first) });
 
@@ -425,7 +447,7 @@ describe("CommandTracker", () => {
 
     it("ignores an answer that echoes no pending command", async () => {
       const t = ready();
-      const [rc, done] = t.register(responseSpec("s3ft_upload_done_notification"));
+      const [rc, done] = t.register(uploadDoneSpec);
       let settled = false;
       void done.then(() => (settled = true));
       t.offerCorrelated("notify_s3ft_upload_done", { success: "1", return_code: String(rc + 1) });
@@ -451,5 +473,28 @@ describe("appendReturnCode", () => {
 
   it("refuses a command that brings its own", () => {
     expect(() => appendReturnCode("clientlist return_code=9", 3)).toThrow(TypeError);
+  });
+});
+
+describe("withVoiceResponse", () => {
+  it("attaches a ResponseSpec without leaking to Object.keys, JSON, or mutating the input", () => {
+    const spec: ResponseSpec = {
+      correlated: { notifications: ["notify_custom_reply"], key: "return_code", endsCommand: true },
+    };
+    const original: CommandRequest = Object.freeze<CommandRequest>({
+      command: "custom_probe",
+      params: [["key", "value"]],
+    });
+
+    const tagged = withVoiceResponse(original, spec);
+    expect(tagged).not.toBe(original);
+    expect(tagged).toEqual(original);
+    expect(getVoiceResponse(tagged)).toBe(spec);
+    expect(getVoiceResponse(original)).toBeUndefined();
+    expect(Object.keys(tagged)).toEqual(["command", "params"]);
+    expect(JSON.stringify(tagged)).toBe(JSON.stringify(original));
+    // Shallow cloning strips the non-enumerable symbol — Client.send must
+    // capture it before commandMiddleware runs.
+    expect(getVoiceResponse({ ...tagged })).toBeUndefined();
   });
 });

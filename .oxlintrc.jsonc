@@ -40,6 +40,22 @@
   },
   "overrides": [
     {
+      "files": ["src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "werift",
+                "message": "werift lives exclusively in the private test/seam workspace and must not be imported from src/.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
       "files": ["src/core/**"],
       "rules": {
         "no-restricted-imports": [
@@ -173,6 +189,22 @@
         "vitest/expect-expect": "off",
         // The tests name the error class on purpose; the message is not the contract.
         "vitest/require-to-throw-message": "off",
+      },
+    },
+    {
+      "files": ["test/seam/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/src", "**/src/**"],
+                "message": "test/seam must import only public @honeybbq/teamspeak* package entry points, never relative paths into src/.",
+              },
+            ],
+          },
+        ],
       },
     },
     {

@@ -1,13 +1,16 @@
 import { Duplex } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { QueryClient } from "./index.js";
+import { QueryClient, sshQuery, tcpQuery, webQuery } from "./index.js";
 import type {
   QueryClientOptions,
   QueryEventCategory,
   QueryTransport,
-  QueryTransportOptions,
+  QueryTransportDescriptor,
   SshChannel,
   SshClient,
+  SshOptions,
+  TcpQueryOptions,
+  WebQueryOptions,
 } from "./index.js";
 import {
   CommandTimeoutError,
@@ -24,8 +27,8 @@ import {
   listBans,
   listChannels,
 } from "@honeybbq/teamspeak";
-import { MissingDependencyError, QueryAuthError } from "./errors.js";
-import { defaultShouldRetry } from "./reconnect.js";
+import { GuestAccessError, MissingDependencyError, QueryAuthError } from "./errors.js";
+import { defaultQueryShouldRetry } from "./reconnect.js";
 
 /** A transport that records what is sent and lets the test answer. */
 class FakeTransport implements QueryTransport {
@@ -79,8 +82,7 @@ function tcpClientOn(
 ): QueryClient {
   return new QueryClient({
     ...options,
-    transport: {
-      kind: "tcp",
+    transport: tcpQuery({
       host: "ts.example.com",
       login,
       connect: () => {
@@ -116,11 +118,11 @@ function tcpClientOn(
         fake.dropStream = (error) => stream.destroy(error);
         return stream;
       },
-    },
+    }),
   });
 }
 
-/** A client over `transport`, opened through the `custom` escape hatch. */
+/** A client over `transport`, opened through a custom descriptor. */
 function clientOn(
   transport: FakeTransport,
   options: Partial<QueryClientOptions> = {},
@@ -128,8 +130,8 @@ function clientOn(
   return new QueryClient({ ...options, transport: custom(transport) });
 }
 
-function custom(transport: QueryTransport): QueryTransportOptions {
-  return { kind: "custom", open: async () => transport };
+function custom(transport: QueryTransport): QueryTransportDescriptor {
+  return { open: async () => transport };
 }
 
 /** Answer every command with `ok`, and `version` with a row. */
@@ -226,87 +228,65 @@ describe("QueryClient options", () => {
     expect(
       () => new QueryClient({ transport: { kind: "nope" } } as unknown as QueryClientOptions),
     ).toThrow(TypeError);
-    expect(() => new QueryClient({ transport: { kind: "tcp", host: "" } })).toThrow(TypeError);
-    expect(
-      () => new QueryClient({ transport: { kind: "web", url: "http://h", apiKey: "" } }),
-    ).toThrow(TypeError);
-    // SSH and WebQuery log in by themselves, so a tcp login with them is a
-    // contradiction, and so is one on a transport that opens its own.
-    const withLogin = (transport: object): (() => unknown) => {
-      return () =>
-        new QueryClient({
-          transport: { ...transport, login: { name: "u", password: "p" } },
-        } as unknown as QueryClientOptions);
-    };
-    expect(
-      withLogin({ kind: "ssh", host: "h", username: "u", password: "p", hostKey: () => {} }),
-    ).toThrow(/transport\.login belongs to the "tcp" transport/);
-    expect(withLogin({ kind: "web", url: "http://h", apiKey: "k" })).toThrow(TypeError);
-    expect(withLogin({ kind: "custom", open: async () => new FakeTransport() })).toThrow(TypeError);
-    expect(
-      () =>
-        new QueryClient({
-          transport: { kind: "tcp", host: "h", login: "serveradmin" },
-        } as unknown as QueryClientOptions),
-    ).toThrow(/transport\.login is \{ name, password \}/);
-    expect(
-      () =>
-        new QueryClient({
-          transport: { kind: "tcp", host: "h", login: { name: "", password: "p" } },
-        }),
-    ).toThrow(/transport\.login\.name/);
+    expect(() => tcpQuery({ host: "" })).toThrow(TypeError);
+    expect(() => webQuery({ url: "http://h", apiKey: "" })).toThrow(TypeError);
+    expect(() =>
+      tcpQuery({ host: "h", login: "serveradmin" } as unknown as TcpQueryOptions),
+    ).toThrow(/login is \{ name, password \}/);
+    expect(() => tcpQuery({ host: "h", login: { name: "", password: "p" } })).toThrow(
+      /login\.name/,
+    );
   });
 
-  // The login moved into the tcp transport. A plain-JavaScript caller still
-  // passing the old option must be told, not left unauthenticated.
+  // The login moved into tcpQuery. A plain-JavaScript caller still passing the
+  // old top-level option must be told, not left unauthenticated.
   it("refuses the old top-level `login`, naming where it went", () => {
     expect(
       () =>
         new QueryClient({
-          transport: { kind: "tcp", host: "h" },
+          transport: tcpQuery({ host: "h" }),
           login: { name: "u", password: "p" },
         } as unknown as QueryClientOptions),
-    ).toThrow(/transport\.login/);
+    ).toThrow(/tcpQuery/);
   });
 
   // A guest connection is a decision that is made out loud: credentials that
   // are missing are an error, and never a guest.
   it("connects as a guest only when `guest: true` says so", () => {
-    const guestWeb = { kind: "web", url: "http://h", guest: true } as const;
+    const guestWeb = webQuery({ url: "http://h", guest: true });
     expect(() => new QueryClient({ transport: guestWeb })).not.toThrow();
-    const guestSsh = { kind: "ssh", host: "h", guest: true, hostKey: () => {} } as const;
+    const guestSsh = sshQuery({ host: "h", guest: true, hostKey: () => {} });
     expect(() => new QueryClient({ transport: guestSsh })).not.toThrow();
 
-    const bad = (transport: object): (() => unknown) => {
-      return () => new QueryClient({ transport } as unknown as QueryClientOptions);
+    const badWeb = (opts: object): (() => unknown) => {
+      return () => webQuery(opts as unknown as WebQueryOptions);
+    };
+    const badSsh = (opts: object): (() => unknown) => {
+      return () => sshQuery(opts as unknown as SshOptions);
     };
     // Missing credentials fail closed, and the message names the way out.
-    expect(bad({ kind: "web", url: "http://h" })).toThrow(/guest/);
-    expect(bad({ kind: "web", url: "http://h", apiKey: "" })).toThrow(/guest/);
-    expect(bad({ kind: "ssh", host: "h", hostKey: () => {} })).toThrow(/username.*guest/);
-    expect(bad({ kind: "ssh", host: "h", username: "guest", hostKey: () => {} })).toThrow(
-      /password.*guest/,
-    );
+    expect(badWeb({ url: "http://h" })).toThrow(/guest/);
+    expect(badWeb({ url: "http://h", apiKey: "" })).toThrow(/guest/);
+    expect(badSsh({ host: "h", hostKey: () => {} })).toThrow(/username.*guest/);
+    expect(badSsh({ host: "h", username: "guest", hostKey: () => {} })).toThrow(/password.*guest/);
     // `guest` is not a switch, and does not combine with a credential.
-    expect(bad({ ...guestWeb, guest: false })).toThrow(TypeError);
-    expect(bad({ ...guestWeb, apiKey: "k" })).toThrow(TypeError);
-    expect(bad({ ...guestSsh, password: "p" })).toThrow(TypeError);
-    expect(bad({ ...guestSsh, username: "serveradmin" })).toThrow(TypeError);
+    expect(badWeb({ url: "http://h", guest: false })).toThrow(TypeError);
+    expect(badWeb({ url: "http://h", guest: true, apiKey: "k" })).toThrow(TypeError);
+    expect(badSsh({ host: "h", guest: true, password: "p", hostKey: () => {} })).toThrow(TypeError);
+    expect(badSsh({ host: "h", guest: true, username: "serveradmin", hostKey: () => {} })).toThrow(
+      TypeError,
+    );
     // The host key policy is still required of a guest.
-    expect(bad({ kind: "ssh", host: "h", guest: true })).toThrow(/hostKey/);
+    expect(badSsh({ host: "h", guest: true })).toThrow(/hostKey/);
   });
 
   it("rejects a number that is out of range, naming the option", () => {
-    expect(() => new QueryClient({ transport: { kind: "tcp", host: "h", port: 0 } })).toThrow(
-      RangeError,
-    );
-    expect(() => new QueryClient({ transport: { kind: "tcp", host: "h", port: 70_000 } })).toThrow(
-      RangeError,
-    );
+    expect(() => tcpQuery({ host: "h", port: 0 })).toThrow(RangeError);
+    expect(() => tcpQuery({ host: "h", port: 70_000 })).toThrow(RangeError);
     expect(
       () =>
         new QueryClient({
-          transport: { kind: "custom", open: async () => null as never },
+          transport: { open: async () => null as never },
           server: { port: 0 },
         }),
     ).toThrow(RangeError);
@@ -317,7 +297,7 @@ describe("QueryClient options", () => {
     expect(
       () =>
         new QueryClient({
-          transport: { kind: "tcp", host: "h" },
+          transport: tcpQuery({ host: "h" }),
           events: nonsense,
         }),
     ).toThrow(TypeError);
@@ -327,12 +307,13 @@ describe("QueryClient options", () => {
   // on one that cannot is the caller's mistake, and is reported where it is
   // made rather than leaving a listener that never runs.
   it("refuses `events` on the WebQuery transport, at construction", () => {
-    const web = { kind: "web", url: "http://h", apiKey: "k" } as const;
+    const web = webQuery({ url: "http://h", apiKey: "k" });
     expect(() => new QueryClient({ transport: web, events: { categories: ["server"] } })).toThrow(
       TypeError,
     );
     expect(() => new QueryClient({ transport: web })).not.toThrow();
-    // With a custom transport the capability is only known once it is opened.
+    // With a custom descriptor that leaves supportsNotifications unset, the
+    // capability is only known once it is opened.
     const offline = new FakeTransport(false);
     expect(() => clientOn(offline, { events: { categories: ["server"] } })).not.toThrow();
   });
@@ -1025,18 +1006,18 @@ describe("QueryClient transport seams", () => {
     const stream = fakeStream();
     const dialled: Array<[string, number]> = [];
     const client = new QueryClient({
-      transport: {
-        kind: "tcp",
+      transport: tcpQuery({
         host: "ts.example.com",
         port: 10011,
         connect: (host, port) => {
           dialled.push([host, port]);
           return stream;
         },
-      },
+      }),
     });
 
     expect(client.transport).toBeUndefined();
+    expect(client.remoteHost).toBeUndefined();
     const connecting = client.connect();
     await waitFor(() => dialled.length === 1);
     // The server's two-line banner, then the version and whoami the setup asks for.
@@ -1051,10 +1032,12 @@ describe("QueryClient transport seams", () => {
     await connecting;
 
     expect(dialled).toEqual([["ts.example.com", 10011]]);
+    expect(client.remoteHost).toBe("ts.example.com");
     // The live transport is readable, and says what it can do.
     expect(liveTransport(client).supportsNotifications).toBe(true);
     await client.disconnect();
     expect(client.transport).toBeUndefined();
+    expect(client.remoteHost).toBeUndefined();
   });
 
   it("uses an SSH client it was handed, without a handshake of its own", async () => {
@@ -1062,11 +1045,10 @@ describe("QueryClient transport seams", () => {
     const opened: string[] = [];
     const client = new QueryClient({
       // A supplied connection carries no login: it authenticated already.
-      transport: {
-        kind: "ssh",
+      transport: sshQuery({
         host: "ts.example.com",
         connection: fakeSsh(channel, opened),
-      },
+      }),
     });
 
     const connecting = client.connect();
@@ -1085,7 +1067,9 @@ describe("QueryClient transport seams", () => {
     // over is one they say is connected already.
     expect(opened).not.toContain("connect");
     expect(client.serverFamily).toBe("ts6");
+    expect(client.remoteHost).toBe("ts.example.com");
     await client.disconnect();
+    expect(client.remoteHost).toBeUndefined();
     // The session is released once the channel is closed, which is what
     // releases an SSH connection the caller handed over.
     channel.destroy();
@@ -1096,14 +1080,13 @@ describe("QueryClient transport seams", () => {
     const channel = fakeStream();
     let made = 0;
     const client = new QueryClient({
-      transport: {
-        kind: "ssh",
+      transport: sshQuery({
         host: "h",
         connection: async () => {
           made++;
           return fakeSsh(channel, []);
         },
-      },
+      }),
     });
 
     const connecting = client.connect();
@@ -1121,28 +1104,70 @@ describe("QueryClient transport seams", () => {
     expect(made).toBe(1);
     await client.disconnect();
 
-    expect(
-      () =>
-        new QueryClient({
-          transport: {
-            kind: "tcp",
-            host: "h",
-            connect: "nope",
-          } as unknown as QueryTransportOptions,
-        }),
+    expect(() => tcpQuery({ host: "h", connect: "nope" } as unknown as TcpQueryOptions)).toThrow(
+      TypeError,
+    );
+    expect(() =>
+      sshQuery({
+        host: "h",
+        username: "u",
+        password: "p",
+        connection: 3,
+      } as unknown as SshOptions),
     ).toThrow(TypeError);
-    expect(
-      () =>
-        new QueryClient({
-          transport: {
-            kind: "ssh",
-            host: "h",
-            username: "u",
-            password: "p",
-            connection: 3,
-          } as unknown as QueryTransportOptions,
+  });
+});
+
+describe("QueryClient.remoteHost", () => {
+  it("normalizes IPv6 brackets and ports on tcpQuery and sshQuery, and is undefined when disconnected", async () => {
+    const tcpDesc = tcpQuery({ host: "[::1]", connect: () => fakeStream() });
+    expect(tcpDesc.remoteHost).toBe("::1");
+
+    const sshDesc = sshQuery({
+      host: "[2001:db8::1]",
+      connection: fakeSsh(fakeStream(), []),
+    });
+    expect(sshDesc.remoteHost).toBe("2001:db8::1");
+
+    const hostPortDesc = tcpQuery({ host: "127.0.0.1:10011", connect: () => fakeStream() });
+    expect(hostPortDesc.remoteHost).toBe("127.0.0.1");
+
+    // Through QueryClient lifecycle with a custom descriptor that carries bracketed IPv6
+    const transport = new FakeTransport();
+    autoOk(transport);
+    const client = new QueryClient({
+      transport: {
+        supportsNotifications: true,
+        remoteHost: "[::1]",
+        open: async () => transport,
+      },
+    });
+    expect(client.remoteHost).toBeUndefined();
+    await client.connect();
+    expect(client.remoteHost).toBe("::1");
+    await client.disconnect();
+    expect(client.remoteHost).toBeUndefined();
+  });
+
+  it("is always undefined for webQuery, before and during connection", async () => {
+    const fetchFn = (async (url: string) =>
+      new Response(
+        JSON.stringify({
+          body: url.endsWith("/version")
+            ? [{ version: "6.0.0", build: "1", platform: "Linux" }]
+            : [{ client_id: "1" }],
+          status: { code: 0, message: "ok" },
         }),
-    ).toThrow(TypeError);
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    const desc = webQuery({ url: "http://127.0.0.1:10080", apiKey: "k", fetch: fetchFn });
+    expect(desc.remoteHost).toBeUndefined();
+    const client = new QueryClient({ transport: desc });
+    expect(client.remoteHost).toBeUndefined();
+    await client.connect();
+    expect(client.remoteHost).toBeUndefined();
+    await client.disconnect();
+    expect(client.remoteHost).toBeUndefined();
   });
 });
 
@@ -1160,14 +1185,17 @@ describe("QueryClient errors", () => {
     expect(error.username).toBe("serveradmin");
   });
 
-  // An ssh account the server refuses, and an ssh2 that is not installed, are
-  // both facts that do not change between attempts.
+  // An ssh account the server refuses, a server without guest access, and an
+  // ssh2 that is not installed are all facts that do not change between attempts.
   it("never retries what cannot change", () => {
-    expect(defaultShouldRetry(new MissingDependencyError())).toBe(false);
-    expect(defaultShouldRetry(new QueryAuthError("u", "no"))).toBe(false);
-    expect(defaultShouldRetry(new ServerError(ErrorCode.ClientInvalidPassword, "bad"))).toBe(false);
+    expect(defaultQueryShouldRetry(new MissingDependencyError())).toBe(false);
+    expect(defaultQueryShouldRetry(new QueryAuthError("u", "no"))).toBe(false);
+    expect(defaultQueryShouldRetry(new GuestAccessError(new Error("no guest"), 5124))).toBe(false);
+    expect(defaultQueryShouldRetry(new ServerError(ErrorCode.ClientInvalidPassword, "bad"))).toBe(
+      false,
+    );
     // A dropped connection, or a server that stopped answering, is worth one.
-    expect(defaultShouldRetry(new Error("socket hang up"))).toBe(true);
+    expect(defaultQueryShouldRetry(new Error("socket hang up"))).toBe(true);
   });
 });
 
@@ -1325,7 +1353,7 @@ describe("QueryClient idle sessions", () => {
 
   it("no longer takes keepAliveMs", () => {
     const options = {
-      transport: { kind: "custom", open: async () => new FakeTransport() },
+      transport: { open: async () => new FakeTransport() },
       keepAliveMs: 1,
     } as const;
     // The option is gone from the type, and a stale caller is not told to change.

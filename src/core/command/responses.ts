@@ -9,15 +9,17 @@
  * and documented as a property of the protocol.
  *
  * Most notifications carry no return_code, so nothing on the wire ties one to
- * the command that caused it; the two stream notifications that answer
- * `setupstream` and `requeststreaminfo` are the exceptions and echo it, and
- * `setupstream` is matched on that echo. The
- * pairing is a property of the command, and this table is where it lives. It was measured command by command
- * against TS3 3.13.8 and TS6 6.0.0-beta13.1, which answer identically — see
- * scripts/probe-response-shapes.mts to re-run that measurement.
+ * the command that caused it. The pairing is a property of the command, and
+ * this table holds the stable protocol commands (experimental subpaths such as
+ * `./file/s3` and `./stream` attach their own specs via `withVoiceResponse`).
+ * It was measured command by command against TS3 3.13.8 and TS6 6.0.0-beta13.1,
+ * which answer identically — see scripts/probe-response-shapes.mts to re-run
+ * that measurement.
  *
  * Commands not listed answer with nameless rows, or with nothing.
  */
+
+import type { CommandRequest } from "./request.js";
 
 /** How the voice protocol delivers one command's data. */
 export interface ResponseSpec {
@@ -87,15 +89,6 @@ const echoing = (notification: string, key: string): ResponseSpec => ({
   echoKey: key,
 });
 
-/**
- * A TeamSpeak 6 S3 file transfer command, answered by a notification that
- * echoes the command's own return_code. Measured on TeamSpeak 6
- * 6.0.0-beta13.1; TeamSpeak 3 has none of these commands.
- */
-const s3 = (answer: string, endsCommand?: true): ResponseSpec => ({
-  correlated: { notifications: [answer], key: "return_code", ...(endsCommand && { endsCommand }) },
-});
-
 const fileTransfer = (answer: string): ResponseSpec => ({
   correlated: {
     notifications: [answer, "notifystatusfiletransfer"],
@@ -162,22 +155,6 @@ export const RESPONSES: Readonly<Record<string, ResponseSpec>> = {
   permissionlist: inline("notifypermissionlist"),
   permoverview: inline("notifypermoverview"),
   privilegekeyadd: inline("notifytokenadd"),
-  // Each row of the answer is one presigned URL, sent ahead of the `error`.
-  s3ft_getpresignedurl: s3("notify_presigned_urls"),
-  // The answer carries `success`; no `error` follows it, but a refusal (2568
-  // for a client without delete power) is an `error` and no answer.
-  s3ft_deletefile: s3("notify_s3ft_delete", true),
-  // One answer for the whole batch, with no `error` after it.
-  s3ft_deletefiles: s3("notify_s3ft_delete", true),
-  // The file list, as one base64 JSON field, sent ahead of the `error`.
-  s3ft_list_files: s3("notify_s3ft_file_list"),
-  // The answer carries `success`, and no `error` follows it; a refusal (2568
-  // for a client without rename power) is an `error` and no answer.
-  s3ft_renamefile: s3("notify_s3ft_rename", true),
-  // One answer for the whole batch, whose `success` is the last rename's.
-  s3ft_renamefiles: s3("notify_s3ft_rename", true),
-  // The answer carries `success`, and no `error` follows it.
-  s3ft_upload_done_notification: s3("notify_s3ft_upload_done", true),
   privilegekeylist: inline("notifytokenlist"),
   servergetvariables: inline("notifyserverupdated"),
   servergroupadd: inline("notifyservergrouplist"),
@@ -188,12 +165,6 @@ export const RESPONSES: Readonly<Record<string, ResponseSpec>> = {
   servergroupsbyclientid: inline("notifyservergroupsbyclientid"),
   serverrequestconnectioninfo: inline("notifyserverconnectioninfo"),
   servertemppasswordlist: inline("notifyservertemppasswordlist"),
-  // Announced to every client in the channel, the stream's own copy included;
-  // only the publisher's carries the `return_code`, and it arrives ahead of
-  // the `error` (measured on TeamSpeak 6 6.0.0-beta13.1: 500 of 500), which
-  // the match does not depend on. Streams with the same name cannot be told
-  // apart any other way.
-  setupstream: { correlated: { notifications: ["notifystreamstarted"], key: "return_code" } },
   tokenadd: inline("notifytokenadd"),
   tokenlist: inline("notifytokenlist"),
 };
@@ -201,4 +172,30 @@ export const RESPONSES: Readonly<Record<string, ResponseSpec>> = {
 /** The response shape of a command, or undefined for plain rows. */
 export function responseSpec(command: string): ResponseSpec | undefined {
   return Object.hasOwn(RESPONSES, command) ? RESPONSES[command] : undefined;
+}
+
+const VOICE_RESPONSE_SPEC: unique symbol = Symbol("teamspeak.voiceResponse");
+
+type TaggedCommandRequest = CommandRequest & {
+  readonly [VOICE_RESPONSE_SPEC]?: ResponseSpec | undefined;
+};
+
+/**
+ * Attach a voice-protocol {@link ResponseSpec} to a {@link CommandRequest} for
+ * commands owned outside `core` (such as S3 file transfer or streams).
+ *
+ * Returns a shallow copy carrying the spec on a non-enumerable private symbol,
+ * so it never leaks to `Object.keys` or `JSON.stringify` and never mutates the
+ * caller's object. `Client.send` captures it before running `commandMiddleware`
+ * so shallow `{ ...request }` clones in user middleware cannot strip it.
+ */
+export function withVoiceResponse(request: CommandRequest, spec: ResponseSpec): CommandRequest {
+  const tagged: CommandRequest = { ...request };
+  Object.defineProperty(tagged, VOICE_RESPONSE_SPEC, { value: spec, enumerable: false });
+  return tagged;
+}
+
+/** Read the voice-protocol {@link ResponseSpec} attached by {@link withVoiceResponse}, if any. */
+export function getVoiceResponse(request: CommandRequest): ResponseSpec | undefined {
+  return (request as TaggedCommandRequest)[VOICE_RESPONSE_SPEC];
 }

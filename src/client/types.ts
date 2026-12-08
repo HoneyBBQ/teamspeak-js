@@ -22,7 +22,6 @@ import type {
   SessionEventMap,
   VoiceDataEvent,
 } from "@honeybbq/teamspeak";
-import type { Duplex } from "node:stream";
 import type { ClientTrace } from "./trace.js";
 import type { ViewChangedEvent, ViewReadyEvent } from "./view.js";
 
@@ -76,8 +75,6 @@ export interface EventMap extends ServerEventMap, SessionEventMap {
    * fires once after each connection's welcome, reconnections included, and
    * after the `connected` of that connection. `connect()` does not wait for
    * it; `view.whenReady()` does.
-   *
-   * @experimental New in 1.x and may change in a minor release.
    */
   viewReady: ViewReadyEvent;
   /**
@@ -89,8 +86,6 @@ export interface EventMap extends ServerEventMap, SessionEventMap {
    * or the last `viewChanged` reported. It also reports the group lists, which
    * the server sends right after the welcome, and the view going `"stale"`.
    * Delivered to listeners only, not to event middleware.
-   *
-   * @experimental New in 1.x and may change in a minor release.
    */
   viewChanged: ViewChangedEvent;
   /**
@@ -145,8 +140,12 @@ export interface WhisperTargets {
   readonly channels?: readonly ChannelID[] | undefined;
 }
 
-/** The values of the table below, before freezing. */
-const groupWhisperTypeValues = {
+/**
+ * Which clients a group whisper reaches (`GroupWhisperType` in the packet).
+ * Server group, channel group and all clients were measured on TeamSpeak 3
+ * and 6; channel commander was not.
+ */
+export const GroupWhisperType = {
   /** The members of one server group; the target names the group. */
   ServerGroup: 0,
   /** The holders of one channel group; the target names the group. */
@@ -156,18 +155,16 @@ const groupWhisperTypeValues = {
   /** Every client. */
   AllClients: 3,
 } as const;
-/**
- * Which clients a group whisper reaches (`GroupWhisperType` in the packet).
- * Server group, channel group and all clients were measured on TeamSpeak 3
- * and 6; channel commander was not.
- */
-export const GroupWhisperType: typeof groupWhisperTypeValues =
-  /* @__PURE__ */ Object.freeze(groupWhisperTypeValues);
+Object.freeze(GroupWhisperType);
 /** A group whisper type. */
 export type GroupWhisperType = (typeof GroupWhisperType)[keyof typeof GroupWhisperType];
 
-/** The values of the table below, before freezing. */
-const groupWhisperScopeValues = {
+/**
+ * Which channels a group whisper reaches (`GroupWhisperTarget` in the
+ * packet). All channels and the current channel were measured on TeamSpeak 3
+ * and 6; the others carry the packet's names and were not.
+ */
+export const GroupWhisperScope = {
   /** Every channel. */
   AllChannels: 0,
   /** The channel the sender is in. */
@@ -183,13 +180,7 @@ const groupWhisperScopeValues = {
   /** The subchannels of the sender's channel. Unmeasured. */
   Subchannels: 6,
 } as const;
-/**
- * Which channels a group whisper reaches (`GroupWhisperTarget` in the
- * packet). All channels and the current channel were measured on TeamSpeak 3
- * and 6; the others carry the packet's names and were not.
- */
-export const GroupWhisperScope: typeof groupWhisperScopeValues =
-  /* @__PURE__ */ Object.freeze(groupWhisperScopeValues);
+Object.freeze(GroupWhisperScope);
 /** A group whisper scope. */
 export type GroupWhisperScope = (typeof GroupWhisperScope)[keyof typeof GroupWhisperScope];
 
@@ -219,8 +210,12 @@ export type GroupWhisperTarget =
 /** What `sendVoice`, `sendWhisper` and `sendGroupWhisper` can be told. Reserved: it has no fields yet. */
 export interface VoiceOptions {}
 
-/** The values of the table below, before freezing. */
-const eventNameValues = {
+/**
+ * The names of the events `Client.on()` takes, as constants. `on(EventName.TextMessage, ...)`
+ * and `on("textMessage", ...)` are the same call, and both give the listener
+ * the same payload type.
+ */
+export const EventName = {
   /** A text message to this client, its channel or the server. */
   TextMessage: "textMessage",
   /** A client coming into view, including every client already there on connecting. */
@@ -281,12 +276,7 @@ const eventNameValues = {
   /** A kick from the server, which also ends the connection. */
   Kicked: "kicked",
 } as const;
-/**
- * The names of the events `Client.on()` takes, as constants. `on(EventName.TextMessage, ...)`
- * and `on("textMessage", ...)` are the same call, and both give the listener
- * the same payload type.
- */
-export const EventName: typeof eventNameValues = /* @__PURE__ */ Object.freeze(eventNameValues);
+Object.freeze(EventName);
 /**
  * One of {@link EventName}, and so a key of {@link EventMap}. May gain members
  * in a minor release: a `switch` over it needs a default case.
@@ -372,21 +362,13 @@ export interface DatagramSocket {
 /** Creates the UDP socket the client talks through, for the given address family. */
 export type SocketFactory = (family: 4 | 6) => DatagramSocket;
 
-/**
- * Opens the connection a file transfer runs over, to `host:port`. A
- * `node:net` socket is one, as is the socket a SOCKS or HTTP proxy library
- * returns. It may still be connecting when returned: the transfer waits for
- * it.
- */
-export type FileTransferSocketFactory = (host: string, port: number) => Duplex;
-
 /** Wraps the delivery of server events; it may observe, alter or drop them. */
 export type EventMiddleware = (next: (event: ServerEvent) => void) => (event: ServerEvent) => void;
 
 // ---- Resolved address (from discovery) --------------------------------------
 
-/** The values of the table below, before freezing. */
-const resolveSourceValues = {
+/** How the built-in resolver found an address, as `ResolvedAddr` records it. */
+export const ResolveSource = {
   /** A `_ts3._udp` SRV record of the host named the address. */
   SRV: "SRV",
   /**
@@ -402,9 +384,7 @@ const resolveSourceValues = {
    */
   Direct: "Direct",
 } as const;
-/** How the built-in resolver found an address, as `ResolvedAddr` records it. */
-export const ResolveSource: typeof resolveSourceValues =
-  /* @__PURE__ */ Object.freeze(resolveSourceValues);
+Object.freeze(ResolveSource);
 /**
  * One of {@link ResolveSource}. May gain members in a minor release: a
  * `switch` over it needs a default case.
@@ -476,14 +456,6 @@ export interface ClientOptions {
    * rules a hook follows.
    */
   readonly trace?: ClientTrace | undefined;
-  /**
-   * Creates the TCP socket a file transfer runs over.
-   *
-   * Separate from `socketFactory` because file transfer dials its own
-   * connection to a different port, on demand. Set both to route everything
-   * through a proxy.
-   */
-  readonly fileTransferSocketFactory?: FileTransferSocketFactory | undefined;
   /**
    * Look a dot-less address up as a server nickname at named.myteamspeak.com,
    * as the TeamSpeak application does. Off by default, since it sends the name

@@ -1,13 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  addAPIKey,
-  addQueryLogin,
-  deleteAPIKey,
-  deleteQueryLogin,
-  listAPIKeys,
-  listQueryLogins,
-  setQueryLogin,
-} from "./credentials.js";
+import { addAPIKey, deleteAPIKey, listAPIKeys } from "./credentials.js";
 import {
   deleteCustomProperty,
   findClientDatabaseByUID,
@@ -16,7 +8,6 @@ import {
   listCustomProperties,
   setCustomProperty,
 } from "./clients.js";
-import { initFileDownload, initFileUpload } from "./files.js";
 import {
   addPrivilegeKey,
   getOwnPermission,
@@ -124,56 +115,6 @@ describe("API keys", () => {
       "apikeylist cldbid=* start=1 duration=2",
       "apikeylist cldbid=8",
       "apikeydel id=4",
-    ]);
-  });
-});
-
-describe("ServerQuery logins", () => {
-  it("sends each command with its parameters", async () => {
-    const { client, sent } = recording(
-      [{ cldbid: "8", sid: "1", client_login_name: "zzq", client_login_password: "RD8cJLBS" }],
-      [{ cldbid: "9", sid: "0", client_login_name: "g", client_login_password: "FK0OzstB" }],
-      [],
-      [],
-      [{ client_login_password: "+3ESzOM3" }],
-    );
-    await addQueryLogin(client, "zzq", { databaseID: cldbid });
-    await addQueryLogin(client, "g");
-    await listQueryLogins(client, { pattern: "zz%", start: 0, limit: 1 });
-    await deleteQueryLogin(client, cldbid);
-    await setQueryLogin(client, "my login");
-    expect(sent).toEqual([
-      "queryloginadd client_login_name=zzq cldbid=8",
-      "queryloginadd client_login_name=g",
-      "queryloginlist pattern=zz% start=0 duration=1",
-      "querylogindel cldbid=8",
-      "clientsetserverquerylogin client_login_name=my\\slogin",
-    ]);
-  });
-
-  it("returns the generated password", async () => {
-    const { client } = recording(
-      [{ cldbid: "8", sid: "1", client_login_name: "zzq", client_login_password: "RD8cJLBS" }],
-      [{ client_login_password: "+3ESzOM3" }],
-    );
-    const login = await addQueryLogin(client, "zzq", { databaseID: cldbid });
-    expect(login).toEqual({
-      databaseID: cldbid,
-      serverID: asServerID(1n),
-      name: "zzq",
-      password: "RD8cJLBS",
-    });
-    expect(await setQueryLogin(client, "x")).toBe("+3ESzOM3");
-  });
-
-  it("reads a list, the instance's logins having server 0", async () => {
-    const { client } = recording([
-      { cldbid: "1", sid: "0", client_login_name: "serveradmin" },
-      { cldbid: "25", sid: "1", client_login_name: "max" },
-    ]);
-    expect(await listQueryLogins(client)).toEqual([
-      { databaseID: asClientDBID(1n), serverID: asServerID(0n), name: "serveradmin" },
-      { databaseID: asClientDBID(25n), serverID: asServerID(1n), name: "max" },
     ]);
   });
 });
@@ -436,22 +377,5 @@ describe("clientfind", () => {
       channelUID: "109da2a5-a181-4f09-86e3-adf924957d44",
     });
     expect(ts3).toEqual({ id: 256, nickname: "serveradmin" });
-  });
-});
-
-describe("file transfer negotiation", () => {
-  it("reads the size and seek position of both negotiations", async () => {
-    const upload = { clientftfid: "1", serverftfid: "6", ftkey: "k", port: "30033", seekpos: "40" };
-    const download = { clientftfid: "1", serverftfid: "7", ftkey: "k", port: "30033", size: "100" };
-    const { client } = recording([upload], [download]);
-    const cid = asChannelID(1n);
-    expect(await initFileUpload(client, cid, "/a", 100n, { resume: true })).toMatchObject({
-      size: 100n,
-      seekPosition: 40n,
-    });
-    expect(await initFileDownload(client, cid, "/a", { seekPosition: 40n })).toMatchObject({
-      size: 100n,
-      seekPosition: 40n,
-    });
   });
 });

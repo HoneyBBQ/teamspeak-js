@@ -5,12 +5,10 @@ import {
   asChannelGroupID,
   asChannelID,
   asClientDBID,
-  asClientFileTransferID,
   asClientID,
   asIconID,
   asMessageID,
   asPermissionID,
-  asServerFileTransferID,
   asServerGroupID,
   asServerID,
   parseIconID,
@@ -63,8 +61,6 @@ describe("icon ids", () => {
 describe("id constructors", () => {
   const narrow = {
     asClientID: [asClientID, 0xffff],
-    asClientFileTransferID: [asClientFileTransferID, 0xffff],
-    asServerFileTransferID: [asServerFileTransferID, 0xffff],
     asPermissionID: [asPermissionID, 0xffff_ffff],
   } as const;
   const wide = {

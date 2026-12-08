@@ -39,6 +39,8 @@ import type {
   WatchOptions,
 } from "./types.js";
 import {
+  StreamCommandName,
+  StreamNotificationName,
   accessibilityToWire,
   assertFits,
   clientOf,
@@ -436,7 +438,7 @@ export class Streams {
       sent = true;
       return await within(
         watch.settled.promise,
-        "joinstreamrequest",
+        StreamCommandName.JoinStreamRequest,
         options.timeoutMs ?? DEFAULT_WATCH_TIMEOUT_MS,
         options.signal,
       );
@@ -613,13 +615,13 @@ export class Streams {
     const params = event.params;
     const name: string = event.name;
     switch (name) {
-      case "notifystreamstarted":
+      case StreamNotificationName.StreamStarted:
         this.#onInfo(params);
         break;
-      case "notifystreaminfo":
+      case StreamNotificationName.StreamInfo:
         this.#onInfo(params);
         break;
-      case "notifyjoinstreamrequest": {
+      case StreamNotificationName.JoinStreamRequest: {
         const id = params["id"] ?? "";
         const clid = clientOf(params, "clid");
         const published = this.#published.get(id);
@@ -628,13 +630,13 @@ export class Streams {
         else published.request(clid, params["msg"] ?? "");
         break;
       }
-      case "notifyrespondjoinstreamrequest":
+      case StreamNotificationName.RespondJoinStreamRequest:
         this.#onRespond(params);
         break;
-      case "notifystreamsignaling":
+      case StreamNotificationName.StreamSignaling:
         this.#onSignaling(params);
         break;
-      case "notifystreamclientjoined": {
+      case StreamNotificationName.StreamClientJoined: {
         const info = this.#infos.get(params["id"] ?? "");
         const clid = clientOf(params, "clid");
         if (info !== undefined && clid !== 0) {
@@ -642,10 +644,10 @@ export class Streams {
         }
         break;
       }
-      case "notifystreamclientleft":
+      case StreamNotificationName.StreamClientLeft:
         this.#onClientLeft(params);
         break;
-      case "notifystreamstopped": {
+      case StreamNotificationName.StreamStopped: {
         const id = params["id"] ?? "";
         if (id !== "") {
           this.#end(id, reasonOf(params), "server");

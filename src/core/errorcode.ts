@@ -1,5 +1,17 @@
-/** The values of the table below, before freezing. */
-const errorCodeValues = {
+/**
+ * The error codes a TeamSpeak server reports, by name.
+ *
+ * A {@link ServerError} carries the code as a number, so a caller matches a
+ * specific refusal by comparing it:
+ *
+ * ```ts
+ * if (err instanceof ServerError && err.code === ErrorCode.ChannelInvalidPassword) { ... }
+ * ```
+ *
+ * The table holds the codes TeamSpeak 3 and 6 servers share. A server may
+ * report a code missing here, so `ServerError.code` is a plain number.
+ */
+export const ErrorCode = {
   /** Success: the server answers `error id=0 msg=ok`. */
   OK: 0x0000,
   /** Undefined error. */
@@ -417,20 +429,7 @@ const errorCodeValues = {
   /** The join request was redacted: it was answered already, or never made. TeamSpeak 6 only. */
   StreamJoinRequestRedacted: 0x1607,
 } as const;
-/**
- * The error codes a TeamSpeak server reports, by name.
- *
- * A {@link ServerError} carries the code as a number, so a caller matches a
- * specific refusal by comparing it:
- *
- * ```ts
- * if (err instanceof ServerError && err.code === ErrorCode.ChannelInvalidPassword) { ... }
- * ```
- *
- * The table holds the codes TeamSpeak 3 and 6 servers share. A server may
- * report a code missing here, so `ServerError.code` is a plain number.
- */
-export const ErrorCode: typeof errorCodeValues = /* @__PURE__ */ Object.freeze(errorCodeValues);
+Object.freeze(ErrorCode);
 
 /** A known TeamSpeak server error code. */
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

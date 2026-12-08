@@ -3,35 +3,192 @@
 From `@honeybbq/teamspeak-client` 0.x to 1.0. The per-release details are in
 the CHANGELOG; this guide is the path through them.
 
-In 1.0 the packages are one: `@honeybbq/teamspeak`, with five entry points.
+In 1.0 the packages are one: `@honeybbq/teamspeak`, with **seven orthogonal entry points** (and deliberately no `./file` barrel).
 Install it, and import from the entry that holds what you need.
 
-| Entry                          | What it holds                                                                                                                                                                            |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@honeybbq/teamspeak`          | The command language, branded ids, errors and `ErrorCode`, the typed commands such as `listChannels`, the event types, and what every client shares: `ClientStatus`, reconnection policy |
-| `@honeybbq/teamspeak/client`   | The voice `Client`, identities, file transfer data, diagnostics, the retry policy, and the errors only the voice client throws                                                           |
-| `@honeybbq/teamspeak/query`    | The `QueryClient` for ServerQuery over TCP, SSH and WebQuery, new in 1.0 (`@experimental`)                                                                                               |
-| `@honeybbq/teamspeak/stream`   | TeamSpeak 6 screen share signalling, new in 1.0 (`@experimental`)                                                                                                                        |
-| `@honeybbq/teamspeak/versions` | The client versions a server accepts, for the `version` option, new in 1.0                                                                                                               |
+| Entry                              | Stability       | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@honeybbq/teamspeak`              | **1.0 Stable**  | The command language, branded ids, shared errors and `ErrorCode`, dual-protocol typed commands (`listChannels`, `addAPIKey`, `listServers`, `set*Icon`, …), `ChannelTree`, `ByteSource`/`ByteSink`/`fromNodeWritable`, `UIDAlgorithm`/`uidAlgorithmForVersion`, `iconIDOf`/`iconFileName`/`avatarFileName`, event types, `ClientStatus`, and reconnection backoff                                                                                                        |
+| `@honeybbq/teamspeak/client`       | **1.0 Stable**  | The voice `Client` (`address`, `remoteHost`, `view.server`), immutable `Identity`, SRV/TSDNS `Resolver`, voice-only commands (`setQueryLogin`, `getServerVariables`, `subscribeChannel`, …), diagnostics, `defaultClientShouldRetry`, and voice-only errors                                                                                                                                                                                                              |
+| `@honeybbq/teamspeak/file/classic` | **1.0 Stable**  | Classic TCP (30033) file transfers (`FileTransfer`, `uploadFile`, `downloadFile`, `uploadFileData`, `downloadFileData`, `dialFileTransfer`, `ft*` directory/negotiation commands), classic channel-0 avatars/icons (`uploadAvatar`, `downloadAvatar`, `removeAvatar`, `uploadIcon`, `downloadIcon`, `removeIcon`, `classicAvatarPath`, `classicIconPath`), `ClientFileTransferID`/`ServerFileTransferID`, `FileTransferDialer`/`fromNodeSocket`, and `FileTransferError` |
+| `@honeybbq/teamspeak/versions`     | **1.0 Stable**  | Signed official client versions a server accepts, for the `version` option                                                                                                                                                                                                                                                                                                                                                                                               |
+| `@honeybbq/teamspeak/query`        | `@experimental` | `QueryClient` (`remoteHost`), `webQuery`/`tcpQuery`/`sshQuery` transport descriptors, ServerQuery-only login commands (`addQueryLogin`, `listQueryLogins`, `deleteQueryLogin`), `defaultQueryShouldRetry`, and query errors                                                                                                                                                                                                                                              |
+| `@honeybbq/teamspeak/file/s3`      | `@experimental` | TeamSpeak 6 S3 presigned HTTPS file transfers (`S3Files`, `uploadS3File`, `downloadS3File`, `uploadS3FileData`, `downloadS3FileData`, `listS3Files`, `deleteS3File`, `renameS3File`, `renameS3Files`), S3 channel-0 avatars/icons (`s3AvatarPath`, `s3IconPath`, `uploadS3Avatar`, `uploadS3Icon`, …), `S3CommandName`/`S3NotificationName`, and `S3TransferError`/`S3UnsupportedError`                                                                                  |
+| `@honeybbq/teamspeak/stream`       | `@experimental` | TeamSpeak 6 P2P WebRTC screen-share signalling (`Streams`, `PublishedStream`, `StreamView`, `ViewerPeer`, `StreamCommandName`/`StreamNotificationName`, and stream errors)                                                                                                                                                                                                                                                                                               |
 
 All are ESM-only, as 0.x was; on Node 22.12 and later `require()` loads them
-too. Each entry exports only its own symbols. The code samples below name
-symbols without import lines: `Client`, `Identity`, `generateIdentity`,
-`parseIdentity`, `uidFromPublicKey`, the voice client's errors
-(`HandshakeError`, `ConnectionTimeoutError`, `RemovedError`,
-`InvalidAddressError`, `InvalidIdentityError`, `FileTransferError`,
-`S3TransferError`, `S3UnsupportedError`),
-`uploadAvatar`, `downloadAvatar`, `uploadIcon`, `downloadIcon`,
-`defaultShouldRetry`, `EventMap` and `unknownServerCapabilities` come from
-`@honeybbq/teamspeak/client`; everything else, the typed commands (including
-`removeAvatar` and `removeIcon`), ids,
-`ServerError`, `ErrorCode`, `NotConnectedError`, `NoDataError`,
-`CommandTimeoutError`, `CommandMiddleware`, the event types and `escape`,
-comes from `@honeybbq/teamspeak`. That includes what every kind of client
-shares: `ClientStatus`, `Unsubscribe`, `Listener`, `ConnectedEvent`,
-`DisconnectedEvent`, `ServerEventMap`, `SessionEventMap`, `ServerFamily`,
-`AlreadyConnectedError`, `ReconnectOptions`, `BackoffPolicy`,
-`defaultBackoffPolicy` and `backoffDelay`.
+too. Each entry exports only its own symbols (zero cross-imports among subpaths).
+In the 0.x → 1.0 migration samples below, voice client symbols (`Client`, `Identity`,
+`generateIdentity`, `parseIdentity`, `uidFromPublicKey`, `setQueryLogin`,
+`defaultClientShouldRetry`, `EventMap`, `unknownServerCapabilities`, and voice
+errors such as `HandshakeError`, `ConnectionTimeoutError`, `RemovedError`,
+`InvalidAddressError`, `InvalidIdentityError`) come from `@honeybbq/teamspeak/client`;
+classic file transfer symbols (`initFileUpload`, `initFileDownload`, `uploadFile`,
+`downloadFile`, `uploadFileData`, `downloadFileData`, `deleteFile`, `listFiles`,
+`uploadAvatar`, `downloadAvatar`, `removeAvatar`, `uploadIcon`, `downloadIcon`,
+`removeIcon`, `ClientFileTransferID`, `ServerFileTransferID`, `FileTransferError`)
+come from `@honeybbq/teamspeak/file/classic`; S3 symbols come from
+`@honeybbq/teamspeak/file/s3`; ServerQuery symbols (including `addQueryLogin`,
+`listQueryLogins`, `deleteQueryLogin`, `defaultQueryShouldRetry`) come from
+`@honeybbq/teamspeak/query`; and everything shared — dual-protocol commands,
+core ids, `ServerError`, `ErrorCode`, `NotConnectedError`, `NoDataError`,
+`CommandTimeoutError`, `CommandMiddleware`, `ChannelTree`, `ByteSource`/`ByteSink`/
+`fromNodeWritable`, `UIDAlgorithm`/`uidAlgorithmForVersion`, event types,
+`escape`, `ClientStatus`, `ServerFamily`, `AlreadyConnectedError`,
+`ReconnectOptions`, `BackoffPolicy`, `defaultBackoffPolicy`, and `backoffDelay`
+— comes from `@honeybbq/teamspeak`.
+
+## Upgrading from 1.0.0-beta.32 (v1 architecture refactor)
+
+If you were already on a 1.0 prerelease up to `1.0.0-beta.32`, the v1 architecture refactor reorganised the package into a Depth-1 Star DAG of seven orthogonal entry points, removed Node-only assumptions from runtime-pure subpaths, and promoted `ServerView` and `ChannelTree` to 1.0 Stable. Every breaking change from `beta.32` is listed below.
+
+### 1. Classic file transfers, avatars, and icons moved to `@honeybbq/teamspeak/file/classic`
+
+All classic TCP (port 30033) file transfer commands, data-plane helpers, channel-0 avatar/icon helpers, transfer IDs, and `FileTransferError` moved into `@honeybbq/teamspeak/file/classic` (1.0 Stable). `Client.uploadFileData`, `Client.downloadFileData`, and `ClientOptions.fileTransferSocketFactory` were removed, and the data plane now uses Web Streams (`ByteSource`, `ByteSink`, `fromNodeWritable` in root; `FileTransferStream`, `FileTransferDialer`, `fromNodeSocket` in `./file/classic`) plus an optional bound `FileTransfer<C>` handle:
+
+```ts
+// before (<= 1.0.0-beta.32)
+import { createConnection } from "node:net";
+import { createWriteStream } from "node:fs";
+import { Readable } from "node:stream";
+import { initFileUpload, listFiles, removeAvatar, removeIcon } from "@honeybbq/teamspeak";
+import {
+  Client,
+  FileTransferError,
+  downloadFile,
+  uploadAvatar,
+  uploadFile,
+  uploadIcon,
+} from "@honeybbq/teamspeak/client";
+
+const client = new Client(identity, addr, "Bot", {
+  fileTransferSocketFactory: (host, port) => createConnection({ host, port }),
+});
+const info = await initFileUpload(client, cid, "/a.bin", BigInt(buf.length));
+await client.uploadFileData(host, info, Readable.from([buf]), { signal });
+await downloadFile(client, cid, "/a.bin", { dest: createWriteStream("a.bin") });
+
+// after (v1)
+import { createConnection } from "node:net";
+import { createWriteStream } from "node:fs";
+import { fromNodeWritable } from "@honeybbq/teamspeak";
+import { Client } from "@honeybbq/teamspeak/client";
+import {
+  FileTransfer,
+  FileTransferError,
+  downloadFile,
+  fromNodeSocket,
+  initFileUpload,
+  listFiles,
+  removeAvatar,
+  removeIcon,
+  uploadAvatar,
+  uploadFile,
+  uploadFileData,
+  uploadIcon,
+} from "@honeybbq/teamspeak/file/classic";
+
+const client = new Client(identity, addr, "Bot");
+const ft = new FileTransfer(client, {
+  dialer: async (host, port) => fromNodeSocket(createConnection({ host, port })),
+});
+const info = await initFileUpload(client, cid, "/a.bin", BigInt(buf.length));
+await uploadFileData(client.remoteHost!, info, buf, { signal });
+await ft.download(cid, "/a.bin", { dest: fromNodeWritable(createWriteStream("a.bin")) });
+```
+
+### 2. TeamSpeak 6 S3 file transfers, avatars, and icons moved to `@honeybbq/teamspeak/file/s3`
+
+All `*S3*` functions and types, `s3AvatarPath`/`s3IconPath`, `S3TransferError`, and `S3UnsupportedError` moved from `@honeybbq/teamspeak/client` to `@honeybbq/teamspeak/file/s3` (`@experimental`, zero `node:*` imports), alongside the new bound `S3Files<C>` handle and `S3CommandName`/`S3NotificationName`:
+
+```ts
+// before (<= 1.0.0-beta.32)
+import {
+  S3TransferError,
+  S3UnsupportedError,
+  downloadS3File,
+  s3IconPath,
+  uploadS3File,
+} from "@honeybbq/teamspeak/client";
+
+// after (v1)
+import {
+  S3Files,
+  S3TransferError,
+  S3UnsupportedError,
+  downloadS3File,
+  s3IconPath,
+  uploadS3File,
+} from "@honeybbq/teamspeak/file/s3";
+```
+
+Additional S3 changes:
+
+- `S3TransferError` now extends `TeamspeakError` directly (no longer `FileTransferError`), so `err instanceof FileTransferError` is `false` for S3 errors.
+- Presigned URL requests now enforce an SSRF egress guard by default: only `https:` is allowed unless `{ allowInsecureHttp: true }` is passed, `file:` and `data:` are always rejected, `credentials: "omit"` is always set, and redirects (`3xx` / `opaqueredirect`) are rejected with `S3TransferError`.
+- `iconFileName(id)` (in `@honeybbq/teamspeak`) returns the bare name `icon_<id>` without a leading slash; classic channel-0 transfers use `classicIconPath(id)` (`/icon_<id>`) and S3 channel-0 transfers use `s3IconPath(id)` (`/icons/icon_<id>`).
+
+### 3. `Client.host` split into `Client.address` and `Client.remoteHost`
+
+`Client.host` was removed and replaced by two unambiguous getters:
+
+- `client.address`: the raw address string originally passed to `new Client(identity, addr, ...)`.
+- `client.remoteHost`: the resolved bare peer host currently connected (no port, no IPv6 brackets, e.g. `"127.0.0.1"`, `"::1"`, `"node4.hoster.net"`), or `undefined` when disconnected.
+
+### 4. `ServerView.server` upgraded to typed `ViewServer` and promoted to 1.0 Stable
+
+`ServerView`, `ViewReadyEvent`, `ViewChangedEvent`, `ChannelTree`, `getServerVariables`, and the `previous` snapshots on `ClientLeaveEvent`/`ChannelDeletedEvent` are now **1.0 Stable** (zero `@experimental` symbols remain in `@honeybbq/teamspeak` or `@honeybbq/teamspeak/client`). The three top-level shortcut properties on `ServerView` were replaced by the typed `ViewServer` object at `client.view.server`:
+
+```ts
+// before (<= 1.0.0-beta.32)
+client.view.serverName;
+client.view.serverIconID;
+client.view.serverBannerImageURL;
+client.view.server["virtualserver_welcomemessage"];
+
+// after (v1)
+client.view.server.name;
+client.view.server.iconID;
+client.view.server.bannerImageURL;
+client.view.server.welcomeMessage;
+client.view.server.raw["virtualserver_welcomemessage"];
+```
+
+### 5. `QueryClientOptions` transport inversion, `QueryClient.remoteHost`, and `TcpConnector`
+
+`QueryClientOptions.transport` now takes a `QueryTransportDescriptor` created by `webQuery(...)`, `tcpQuery(...)`, or `sshQuery(...)` (or a custom descriptor object) instead of a discriminated `{ kind: "web" | "tcp" | "ssh" | "custom", ... }` union:
+
+```ts
+// before (<= 1.0.0-beta.32)
+import { QueryClient } from "@honeybbq/teamspeak/query";
+
+new QueryClient({ transport: { kind: "web", url, apiKey } });
+new QueryClient({ transport: { kind: "tcp", host, login } });
+new QueryClient({ transport: { kind: "ssh", host, username, password, knownHosts } });
+
+// after (v1)
+import { QueryClient, sshQuery, tcpQuery, webQuery } from "@honeybbq/teamspeak/query";
+
+new QueryClient({ transport: webQuery({ url, apiKey }) });
+new QueryClient({ transport: tcpQuery({ host, login }) });
+new QueryClient({ transport: sshQuery({ host, username, password, knownHosts }) });
+```
+
+Additionally:
+
+- `QueryClient.remoteHost` exposes the bare connected host on `tcpQuery` and `sshQuery` (`undefined` on `webQuery` or when disconnected), allowing TCP/SSH query clients to pass directly into `@honeybbq/teamspeak/file/classic` without manually supplying `{ host }`.
+- `TcpConnector` now returns `QueryStream | Promise<QueryStream>` rather than Node's `Duplex` (Node `net.Socket` still satisfies `QueryStream`).
+
+### 6. Protocol-exclusive commands, retry predicates, `UIDAlgorithm`, and experimental command names
+
+| Before (`<= 1.0.0-beta.32`)                                                                                 | After (v1)                                                                                                            |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `setQueryLogin` from `@honeybbq/teamspeak`                                                                  | `setQueryLogin` from `@honeybbq/teamspeak/client`                                                                     |
+| `addQueryLogin`, `listQueryLogins`, `deleteQueryLogin` (and `QueryLogin*` types) from `@honeybbq/teamspeak` | `@honeybbq/teamspeak/query`                                                                                           |
+| `defaultShouldRetry` from `@honeybbq/teamspeak/client`                                                      | `defaultClientShouldRetry` (`@honeybbq/teamspeak/client`) and `defaultQueryShouldRetry` (`@honeybbq/teamspeak/query`) |
+| `UIDAlgorithm`, `uidAlgorithmForVersion` from `@honeybbq/teamspeak/client`                                  | `@honeybbq/teamspeak`                                                                                                 |
+| `CommandName.S3*` / `NotificationName.S3*` / `NotificationName.PresignedURLs`                               | `S3CommandName` / `S3NotificationName` in `@honeybbq/teamspeak/file/s3`                                               |
+| `CommandName.*Stream*` / `NotificationName.*Stream*`                                                        | `StreamCommandName` / `StreamNotificationName` in `@honeybbq/teamspeak/stream`                                        |
 
 ## The package was renamed
 
@@ -448,12 +605,17 @@ seconds, after which the address is used as given; the client holds a custom
 
 ## Transports
 
-`socketFactory` returns a `DatagramSocket` — a `node:dgram` socket still is
-one — and `fileTransferSocketFactory` any `Duplex`. File transfers take
-`{ signal }` as their last argument:
+`socketFactory` (on `ClientOptions` in `@honeybbq/teamspeak/client`) returns a
+`DatagramSocket` — a `node:dgram` socket still is one. Classic file transfer
+dialing moved to `@honeybbq/teamspeak/file/classic` as `FileTransferDialer`
+returning a `FileTransferStream` (wrap a Node TCP or SOCKS socket with
+`fromNodeSocket`), bound via `new FileTransfer(client, { dialer })` or passed
+per call alongside `{ signal }`:
 
 ```ts
-await client.uploadFileData(host, info, Readable.from([data]), { signal });
+import { uploadFileData } from "@honeybbq/teamspeak/file/classic";
+
+await uploadFileData(client.remoteHost!, info, data, { signal, dialer });
 ```
 
 ## Reconnecting
@@ -468,18 +630,20 @@ new Client(identity, addr, "Bot", { reconnect: { enabled: true } });
 new Client(identity, addr, "Bot", { reconnect: {} });
 ```
 
-`isPermanentFailure(err)` is `defaultShouldRetry(err)`, with the opposite
-meaning. `backoffDelay(policy, attempt)` takes no random source, and
-`defaultBackoffPolicy` is frozen.
+`isPermanentFailure(err)` is replaced by `defaultClientShouldRetry(err)` (in
+`@honeybbq/teamspeak/client`) and `defaultQueryShouldRetry(err)` (in
+`@honeybbq/teamspeak/query`), with the opposite meaning. `backoffDelay(policy,
+attempt)` takes no random source, and `defaultBackoffPolicy` is frozen.
 
 ## Status
 
-The client's state is read through getters: `client.status`,
-`client.clientID`, `client.channelID`, `client.uid` (was
-`uniqueIdentifier()`) and `client.serverCapabilities` — no parentheses, and
-the ids are already branded. `parseServerCapabilities` is no longer exported:
-the client reads `initserver` itself, and `client.serverCapabilities` is what
-it read; `unknownServerCapabilities()` stays, for a value to start from.
+The client's state is read through getters: `client.status`, `client.address`,
+`client.remoteHost`, `client.clientID`, `client.channelID`, `client.uid` (was
+`uniqueIdentifier()`), `client.view` (`client.view.server` typed as
+`ViewServer`), and `client.serverCapabilities` — no parentheses, and the ids are
+already branded. `parseServerCapabilities` is no longer exported: the client
+reads `initserver` itself, and `client.serverCapabilities` is what it read;
+`unknownServerCapabilities()` stays, for a value to start from.
 
 `ClientStatus` is a string union (`"disconnected"`, `"connecting"`,
 `"connected"`) rather than a `const enum`; compare against

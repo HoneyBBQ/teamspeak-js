@@ -29,31 +29,83 @@
     "url": "git+https://github.com/HoneyBBQ/teamspeak-js.git"
   },
   "files": [
-    "dist/core",
-    "dist/client",
-    "dist/query",
-    "dist/stream",
-    "dist/versions",
-    "src",
-    "THIRD_PARTY_NOTICES.md",
-    "!src/**/*.test.ts",
-    "!src/**/*.typetest.ts",
-    "!src/client/testing",
-    "!src/stream/testing",
-    "!src/query/testing"
+    "dist",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
   "sideEffects": false,
+  "imports": {
+    "#web-fetch": {
+      "node": "./src/query/node-web-fetch.ts",
+      "default": "./src/query/default-web-fetch.ts"
+    },
+    "#tcp-connect": {
+      "node": "./src/query/node-tcp-connect.ts",
+      "default": "./src/query/default-tcp-connect.ts"
+    },
+    "#ssh-connect": {
+      "node": "./src/query/node-ssh-connect.ts",
+      "default": "./src/query/default-ssh-connect.ts"
+    },
+    "#file-dialer": {
+      "node": "./src/file/classic/node-dialer.ts",
+      "default": "./src/file/classic/default-dialer.ts"
+    }
+  },
   "exports": {
     ".": "./src/core/index.ts",
     "./client": "./src/client/index.ts",
     "./query": "./src/query/index.ts",
+    "./file/classic": "./src/file/classic/index.ts",
+    "./file/s3": "./src/file/s3/index.ts",
     "./stream": "./src/stream/index.ts",
     "./versions": "./src/versions/index.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {
     "types": "./dist/core/index.d.ts",
+    "imports": {
+      "#web-fetch": {
+        "node": {
+          "types": "./dist/query/node-web-fetch.d.ts",
+          "default": "./dist/query/node-web-fetch.js"
+        },
+        "default": {
+          "types": "./dist/query/default-web-fetch.d.ts",
+          "default": "./dist/query/default-web-fetch.js"
+        }
+      },
+      "#tcp-connect": {
+        "node": {
+          "types": "./dist/query/node-tcp-connect.d.ts",
+          "default": "./dist/query/node-tcp-connect.js"
+        },
+        "default": {
+          "types": "./dist/query/default-tcp-connect.d.ts",
+          "default": "./dist/query/default-tcp-connect.js"
+        }
+      },
+      "#ssh-connect": {
+        "node": {
+          "types": "./dist/query/node-ssh-connect.d.ts",
+          "default": "./dist/query/node-ssh-connect.js"
+        },
+        "default": {
+          "types": "./dist/query/default-ssh-connect.d.ts",
+          "default": "./dist/query/default-ssh-connect.js"
+        }
+      },
+      "#file-dialer": {
+        "node": {
+          "types": "./dist/file/classic/node-dialer.d.ts",
+          "default": "./dist/file/classic/node-dialer.js"
+        },
+        "default": {
+          "types": "./dist/file/classic/default-dialer.d.ts",
+          "default": "./dist/file/classic/default-dialer.js"
+        }
+      }
+    },
     "exports": {
       ".": {
         "types": "./dist/core/index.d.ts",
@@ -66,6 +118,14 @@
       "./query": {
         "types": "./dist/query/index.d.ts",
         "default": "./dist/query/index.js"
+      },
+      "./file/classic": {
+        "types": "./dist/file/classic/index.d.ts",
+        "default": "./dist/file/classic/index.js"
+      },
+      "./file/s3": {
+        "types": "./dist/file/s3/index.d.ts",
+        "default": "./dist/file/s3/index.js"
       },
       "./stream": {
         "types": "./dist/stream/index.d.ts",
@@ -81,28 +141,29 @@
     "provenance": true
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node -e \"import('node:fs').then((f) => f.rmSync('dist', { recursive: true, force: true }))\" && tsc -p tsconfig.build.json",
     "test": "vitest run --project @honeybbq/teamspeak --project scripts",
     "test:coverage": "vitest run --coverage --project @honeybbq/teamspeak --project scripts",
     "test:watch": "vitest",
     "lint": "oxlint --deny-warnings .",
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check .",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json && tsc -p test/seam/tsconfig.json",
     "check": "pnpm typecheck && pnpm lint && pnpm fmt:check",
-    "test:integration": "vitest run --project integration --exclude src/query/instance.integration.test.ts --reporter=verbose",
-    "test:integration:client": "vitest run --project integration src/client/ --reporter=verbose",
-    "test:integration:query": "vitest run --project integration src/query/ --exclude src/query/instance.integration.test.ts --reporter=verbose",
-    "test:integration:instance": "TEAMSPEAK_QUERY_DESTRUCTIVE=1 TEAMSPEAK_QUERY_STOP_INSTANCE=1 vitest run --project integration src/query/instance.integration.test.ts --reporter=verbose",
-    "test:integration:ts3": "TEAMSPEAK_ADDR=127.0.0.1:9987 TEAMSPEAK_DEFAULT_CHANNEL=Alpha TEAMSPEAK_PASSWORD_CHANNEL=Secret TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD=hunter2 pnpm test:integration",
-    "test:integration:ts6": "TEAMSPEAK_ADDR=127.0.0.1:9988 TEAMSPEAK_DEFAULT_CHANNEL=Alpha TEAMSPEAK_PASSWORD_CHANNEL=Secret TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD=hunter2 pnpm test:integration",
+    "test:seam": "vitest run --project seam",
+    "test:integration": "vitest run --project integration --exclude test/seam/live/query/instance.integration.test.ts --reporter=verbose",
+    "test:integration:client": "vitest run --project integration test/seam/live/client/ --reporter=verbose",
+    "test:integration:query": "vitest run --project integration test/seam/live/query/ --exclude test/seam/live/query/instance.integration.test.ts --reporter=verbose",
+    "test:integration:instance": "TEAMSPEAK_QUERY_DESTRUCTIVE=1 TEAMSPEAK_QUERY_STOP_INSTANCE=1 vitest run --project integration test/seam/live/query/instance.integration.test.ts --reporter=verbose",
+    "test:integration:ts3": "TEAMSPEAK_SERVER_FAMILY=ts3 TEAMSPEAK_ADDR=127.0.0.1:9987 TEAMSPEAK_DEFAULT_CHANNEL=Alpha TEAMSPEAK_PASSWORD_CHANNEL=Secret TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD=hunter2 pnpm test:integration",
+    "test:integration:ts6": "TEAMSPEAK_SERVER_FAMILY=ts6 TEAMSPEAK_ADDR=127.0.0.1:9988 TEAMSPEAK_DEFAULT_CHANNEL=Alpha TEAMSPEAK_PASSWORD_CHANNEL=Secret TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD=hunter2 pnpm test:integration",
     "test:integration:both": "pnpm test:integration:ts3 && pnpm test:integration:ts6",
     "changeset": "changeset",
     "version-packages": "GITHUB_TOKEN=${GITHUB_TOKEN:-$(gh auth token)} changeset version && pnpm install --lockfile-only",
     "check:changesets": "node scripts/check-changesets.mts",
     "check:docs": "node scripts/check-docs.mts",
     "check:site": "pnpm docs:build && pnpm --dir website exec tsc --noEmit && node scripts/check-site.mts",
-    "api:report": "pnpm build && api-extractor run --local -c api-extractor.core.json && api-extractor run --local -c api-extractor.client.jsonc && api-extractor run --local -c api-extractor.query.jsonc && api-extractor run --local -c api-extractor.stream.jsonc",
+    "api:report": "pnpm build && api-extractor run --local -c api-extractor.core.json && api-extractor run --local -c api-extractor.client.jsonc && api-extractor run --local -c api-extractor.query.jsonc && api-extractor run --local -c api-extractor.file-classic.jsonc && api-extractor run --local -c api-extractor.file-s3.jsonc && api-extractor run --local -c api-extractor.stream.jsonc",
     "api:check": "pnpm build && node scripts/api-check.mts",
     "docs:build": "pnpm --dir website build",
     "docs:dev": "pnpm --dir website dev",
@@ -131,8 +192,7 @@
     "typescript": "^7.0.2",
     "typescript-api": "npm:typescript@^6.0.3",
     "vite": "^8.3.8",
-    "vitest": "^5.1.2",
-    "werift": "^0.29.1"
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "ssh2": "^1.17.0"

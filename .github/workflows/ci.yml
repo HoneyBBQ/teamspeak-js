@@ -76,6 +76,25 @@ jobs:
           flags: unit
           fail_ci_if_error: false
 
+  seam:
+    name: Seam Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      # Runs the private test/seam workspace offline verification suites:
+      # packaging (pnpm pack + publint --strict + attw + TS consumer + Vite
+      # browser bundle + star DAG), discovery -> remoteHost -> classic FT,
+      # S3 egress security, reverse-proxy/timeout faults, certified-fake
+      # conformance, HTTPS WebQuery, flood-control recipe, and strict-skip gate.
+      - run: pnpm test:seam
+
   # The published declarations use `using` and `Disposable`, so the oldest
   # TypeScript that reads them is part of the supported environments (see
   # "Supported environments" in docs/compatibility.md). Raising it is a minor release with a
@@ -214,6 +233,7 @@ jobs:
       matrix:
         server:
           - name: TS3
+            family: ts3
             image: ${{ needs.images.outputs.ts3 }}
             # TS3 serves raw ServerQuery on 10011, and SSH and WebQuery once the
             # service below lists them in query_protocols. With a raw port the
@@ -226,6 +246,7 @@ jobs:
             # TS3 has no guest ServerQuery access.
             query_guest: ""
           - name: TS6
+            family: ts6
             image: ${{ needs.images.outputs.ts6 }}
             # TS6 dropped raw ServerQuery for HTTP, so the fixture talks
             # WebQuery here — the same commands over a different transport.
@@ -398,25 +419,36 @@ jobs:
           S3_LAB_VOICE_PORT=9990 S3_LAB_QUERY_PORT=10083 \
           S3_LAB_TRANSFER_PORT=30036 S3_LAB_STORAGE_PORT=8444 \
             ./scripts/s3-lab.sh "$RUNNER_TEMP/s3-lab-unchecked"
+      # Live suites live in the private workspace package `test/seam/live/`.
+      # TEAMSPEAK_CI_STRICT=1 activates `test/seam/strict-skip.ts`: each matrix
+      # leg declares an explicit allowlist of legitimately skipped categories
+      # (e.g. TS3 allows skipping S3/stream suites; TS6 allows skipping raw TCP
+      # 10011 and TS3-only quirks), and any unexpected skip or missing fixture
+      # variable throws instead of silently skipping.
       - name: Run integration tests
         env:
           # Where the fixture wrote its environment file.
           TS3_FIXTURE_ENV: ${{ runner.temp }}/ts3-fixture.env
+          TEAMSPEAK_CI_STRICT: "1"
+          TEAMSPEAK_SERVER_FAMILY: ${{ matrix.server.family }}
         run: |
           set -a
           . "$TS3_FIXTURE_ENV"
           set +a
           pnpm test:integration --coverage --coverage.reportsDirectory=coverage-integration
-      # The instance tests stop and delete virtual servers, edit the instance,
-      # reset every permission and finally stop the server process, so they run
-      # alone, after everything above that needs the server, and the stop is
-      # the last test of the last file. The job's server is thrown away with the
-      # job, which is what makes that allowed. They run even when the step
-      # above failed, so one broken test does not hide these.
+      # The instance tests (`test/seam/live/query/instance.integration.test.ts`)
+      # stop and delete virtual servers, edit the instance, reset every
+      # permission and finally stop the server process, so they run alone, after
+      # everything above that needs the server, and the stop is the last test of
+      # the last file. The job's server is thrown away with the job, which is
+      # what makes that allowed. They run even when the step above failed, so
+      # one broken test does not hide these.
       - name: Run instance tests
         if: ${{ !cancelled() }}
         env:
           TS3_FIXTURE_ENV: ${{ runner.temp }}/ts3-fixture.env
+          TEAMSPEAK_CI_STRICT: "1"
+          TEAMSPEAK_SERVER_FAMILY: ${{ matrix.server.family }}
         run: |
           set -a
           . "$TS3_FIXTURE_ENV"

@@ -1,7 +1,7 @@
 import { Duplex } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient } from "./index.js";
-import type { QueryTransportOptions, SshChannel, SshClient } from "./index.js";
+import { QueryClient, sshQuery } from "./index.js";
+import type { QueryTransportDescriptor, SshChannel, SshClient } from "./index.js";
 
 type Channel = Duplex & SshChannel & { feed(text: string): void; writes: string[] };
 
@@ -45,7 +45,10 @@ const OK = "error id=0 msg=ok\n\r";
 const BANNER = "TS3\n\rWelcome.\n\r";
 
 /** Real timers until the handshake commands are done, then fake ones. */
-async function connected(transport: QueryTransportOptions, channel: Channel): Promise<QueryClient> {
+async function connected(
+  transport: QueryTransportDescriptor,
+  channel: Channel,
+): Promise<QueryClient> {
   const client = new QueryClient({ transport });
   const connecting = client.connect();
   const sent = async (n: number): Promise<void> => {
@@ -72,7 +75,7 @@ describe("rows that arrive after the error line (TeamSpeak 6 over SSH)", () => {
 
   beforeEach(async () => {
     channel = channelOf();
-    client = await connected({ kind: "ssh", host: "h", connection: sshOver(channel) }, channel);
+    client = await connected(sshQuery({ host: "h", connection: sshOver(channel) }), channel);
     vi.useFakeTimers();
   });
   afterEach(async () => {

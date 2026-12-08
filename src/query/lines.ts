@@ -1,6 +1,8 @@
 import { LineTooLongError } from "./errors.js";
 import { trimCarriageReturns } from "./trim.js";
 
+const utf8Decoder = new TextDecoder();
+
 /**
  * The longest line a connection reads, in bytes: 256 MiB. A line is a whole
  * answer, and a client database listing is about 240 bytes a client, so this
@@ -8,6 +10,19 @@ import { trimCarriageReturns } from "./trim.js";
  * measured on TeamSpeak 3 and 6, is under 50 KiB. See {@link LineTooLongError}.
  */
 export const MAX_LINE_BYTES: number = 256 * 1024 * 1024;
+
+/** Decode a sequence of UTF-8 byte slices totaling `totalLength` bytes. */
+function decodeParts(parts: readonly Uint8Array[], totalLength: number): string {
+  if (totalLength === 0) return "";
+  if (parts.length === 1) return utf8Decoder.decode(parts[0]);
+  const joined = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const part of parts) {
+    joined.set(part, offset);
+    offset += part.byteLength;
+  }
+  return utf8Decoder.decode(joined);
+}
 
 /**
  * Splits a byte stream into the lines ServerQuery speaks.
@@ -35,10 +50,10 @@ export class LineReader {
     const lines: string[] = [];
     let start = 0;
     for (;;) {
-      const end = Buffer.prototype.indexOf.call(chunk, 0x0a, start) as number;
+      const end = chunk.indexOf(0x0a, start);
       if (end < 0) break;
       this.#add(chunk.subarray(start, end));
-      lines.push(trimCarriageReturns(Buffer.concat(this.#parts, this.#length).toString("utf8")));
+      lines.push(trimCarriageReturns(decodeParts(this.#parts, this.#length)));
       this.#parts = [];
       this.#length = 0;
       start = end + 1;

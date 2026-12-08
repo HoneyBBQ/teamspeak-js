@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { ErrorCode, ServerError, asChannelID, asClientID } from "@honeybbq/teamspeak";
+import { ErrorCode, NoDataError, ServerError, asChannelID, asClientID } from "@honeybbq/teamspeak";
 import { encodeRequest } from "../../core/internal.js";
-import type { CommandRequest } from "@honeybbq/teamspeak";
+import type { CommandOptions, CommandRequest } from "@honeybbq/teamspeak";
 import type { Client } from "../client.js";
 import {
   muteClients,
+  setQueryLogin,
   unmuteClients,
   verifyChannelPassword,
   verifyServerPassword,
@@ -86,5 +87,34 @@ describe("muteClients and unmuteClients", () => {
     await muteClients(client, []);
     await unmuteClients(client, []);
     expect(sent).toEqual([]);
+  });
+});
+
+describe("setQueryLogin", () => {
+  it("sends clientsetserverquerylogin, returns the generated password, and forwards options", async () => {
+    const sent: string[] = [];
+    const seenOptions: Array<CommandOptions | undefined> = [];
+    const client = {
+      send: async (request: CommandRequest, options?: CommandOptions) => {
+        sent.push(encodeRequest(request, hash));
+        seenOptions.push(options);
+        return [{ client_login_password: "+3ESzOM3" }];
+      },
+    } as unknown as Client;
+
+    const controller = new AbortController();
+    const opts: CommandOptions = { signal: controller.signal, timeoutMs: 2_500 };
+    expect(await setQueryLogin(client, "my login", opts)).toBe("+3ESzOM3");
+    expect(sent).toEqual(["clientsetserverquerylogin client_login_name=my\\slogin"]);
+    expect(seenOptions).toEqual([opts]);
+  });
+
+  it("throws NoDataError when the server returns no row or an empty password", async () => {
+    for (const rows of [[], [{}], [{ client_login_password: "" }]]) {
+      const client = {
+        send: async () => rows,
+      } as unknown as Client;
+      await expect(setQueryLogin(client, "x")).rejects.toBeInstanceOf(NoDataError);
+    }
   });
 });

@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { HostMessageMode } from "@honeybbq/teamspeak";
-import { serverFamilyForVersion } from "@honeybbq/teamspeak";
-import { MAX_SECURITY_LEVEL, uidAlgorithmForVersion } from "./index.js";
+import {
+  HostMessageMode,
+  serverFamilyForVersion,
+  uidAlgorithmForVersion,
+} from "@honeybbq/teamspeak";
+import { MAX_SECURITY_LEVEL } from "./index.js";
 import { parseServerCapabilities, unknownServerCapabilities } from "./capabilities.js";
 
 describe("parseServerCapabilities", () => {

@@ -5,82 +5,22 @@ import type {
   ReconnectOptions,
   ServerID,
 } from "@honeybbq/teamspeak";
-import type { QueryTransport } from "./transport.js";
-import type { TcpConnector } from "./tcp.js";
-import { hostKeyDecision } from "./ssh.js";
-import type { SshConnectOptions, SshConnection } from "./ssh.js";
-import type { WebCredentials } from "./web.js";
+import type { QueryTransportDescriptor } from "./transport.js";
 
 /**
- * The connection a `QueryClient` talks over, as a description rather than an
- * open transport: the client builds one from it on every connection, so a
- * reconnect is the same connection as the first one was.
+ * One category of notifications to register for: the `event` parameter of
+ * `servernotifyregister`.
  *
- * `custom` is the escape hatch for anything the three built-in kinds do not
- * cover — a proxy, a tunnel, a test double — and is the only one that cannot
- * be rebuilt from data alone: it is called again for each attempt.
+ * `bans`: TeamSpeak 3 refuses it with 1539 (measured), which fails the
+ * registration of every category after it, so name it last or only for a
+ * server that accepts it. `tokenused`: both servers accept it (measured) and
+ * then send `notifytokenused`, which carries a privilege key and has no typed
+ * event, so it reaches `notification` only.
  *
  * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
  * change in a minor release.
  */
-export type QueryTransportOptions =
-  | {
-      /** A raw ServerQuery connection. TeamSpeak 3 only: TS6 dropped it. */
-      readonly kind: "tcp";
-      /** The server's host. */
-      readonly host: string;
-      /** The raw query port; 10011 by default. */
-      readonly port?: number | undefined;
-      /**
-       * Opens the connection; `net.createConnection` by default. See
-       * {@link TcpOptions.connect}.
-       */
-      readonly connect?: TcpConnector | undefined;
-      /**
-       * The query account to log in as, sent as a `login` command once the
-       * connection is open, and again on every reconnect. Left out, the
-       * session starts unauthenticated. SSH and WebQuery carry their
-       * credentials in their own arm.
-       */
-      readonly login?: { readonly name: string; readonly password: string } | undefined;
-    }
-  | ({
-      /**
-       * A ServerQuery over SSH. On TeamSpeak 6 a server may hold back the end
-       * of a reply until the client writes again; this transport handles that
-       * itself, by writing an empty line while a command waits.
-       */
-      readonly kind: "ssh";
-    } & SshConnectOptions)
-  | ({
-      /** WebQuery, the HTTP interface of TeamSpeak 3 (3.12 and later) and TeamSpeak 6. */
-      readonly kind: "web";
-      /**
-       * The server's base URL, such as `http://127.0.0.1:10080` or
-       * `https://ts.example.com:10443`.
-       */
-      readonly url: string;
-      /**
-       * The `fetch` to use; by default a small one over `node:http` or
-       * `node:https` by the URL's scheme, verifying an HTTPS certificate
-       * against Node's trust store. For a private CA, pass a `fetch` that
-       * trusts it, or start Node with `NODE_EXTRA_CA_CERTS`.
-       */
-      readonly fetch?: typeof fetch | undefined;
-    } & WebCredentials)
-  | {
-      /** An application-supplied transport. */
-      readonly kind: "custom";
-      /**
-       * Open the transport. Called once per connection attempt, with the
-       * signal that abandons that attempt; a transport that ignores it is
-       * abandoned all the same.
-       */
-      readonly open: (signal?: AbortSignal) => Promise<QueryTransport>;
-    };
-
-/** The values of the table below, before freezing. */
-const queryEventCategoryValues = {
+export const QueryEventCategory = {
   /** Server-wide events, such as clients joining and leaving. */
   Server: "server",
   /** Events of the channels, such as one being created or edited. */
@@ -96,21 +36,7 @@ const queryEventCategoryValues = {
   /** A privilege key being used. */
   TokenUsed: "tokenused",
 } as const;
-/**
- * One category of notifications to register for: the `event` parameter of
- * `servernotifyregister`.
- *
- * `bans`: TeamSpeak 3 refuses it with 1539 (measured), which fails the
- * registration of every category after it, so name it last or only for a
- * server that accepts it. `tokenused`: both servers accept it (measured) and
- * then send `notifytokenused`, which carries a privilege key and has no typed
- * event, so it reaches `notification` only.
- *
- * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
- * change in a minor release.
- */
-export const QueryEventCategory: typeof queryEventCategoryValues =
-  /* @__PURE__ */ Object.freeze(queryEventCategoryValues);
+Object.freeze(QueryEventCategory);
 /**
  * One of {@link QueryEventCategory}.
  *
@@ -162,8 +88,12 @@ export interface QueryEventsOption {
  * change in a minor release.
  */
 export interface QueryClientOptions {
-  /** How to reach the server. Required: a client cannot connect without one. */
-  readonly transport: QueryTransportOptions;
+  /**
+   * How to reach the server: pass {@link webQuery}, {@link tcpQuery},
+   * {@link sshQuery}, or a custom {@link QueryTransportDescriptor}. Required:
+   * a client cannot connect without one.
+   */
+  readonly transport: QueryTransportDescriptor;
   /**
    * The virtual server to select with `use`, by id or by voice port. Over
    * WebQuery the transport answers `use` itself, by addressing that server in
@@ -183,8 +113,9 @@ export interface QueryClientOptions {
    * roster. See {@link QueryEventsOption}.
    *
    * Registering for anything on a transport that cannot deliver notifications
-   * throws a `TypeError`, at construction when the `transport` kind says so
-   * and when connecting for a `custom` transport.
+   * throws a `TypeError`, synchronously at construction when the descriptor
+   * reports `supportsNotifications: false` (such as {@link webQuery}) and when
+   * connecting for a descriptor that leaves it unset.
    *
    * The client keeps a roster of who is on the server, to fill the fields a
    * notification leaves out, such as a sender's groups: a snapshot taken on
@@ -198,7 +129,7 @@ export interface QueryClientOptions {
   /**
    * Reconnect after a dropped connection. Off by default, as for the voice
    * client, and a deliberate `disconnect()` never reconnects. The retry
-   * decision is {@link defaultShouldRetry}.
+   * decision is {@link defaultQueryShouldRetry}.
    */
   readonly reconnect?: ReconnectOptions | undefined;
   /**
@@ -235,40 +166,17 @@ const CATEGORIES: ReadonlySet<string> = new Set([
   "tokenused",
 ]);
 
-/** A transport with its defaults filled, and its fields copied. */
-export type ResolvedTransport =
-  | {
-      readonly kind: "tcp";
-      readonly host: string;
-      readonly port: number;
-      readonly connect: TcpConnector | undefined;
-      readonly login: { readonly name: string; readonly password: string } | undefined;
-    }
-  | {
-      readonly kind: "ssh";
-      /** What `connectSsh` is given, with the port filled in; one arm of {@link SshConnectOptions}. */
-      readonly connect: SshConnectOptions;
-    }
-  | {
-      readonly kind: "web";
-      readonly url: string;
-      /** Absent exactly for a guest connection, which sends no api key. */
-      readonly apiKey: string | undefined;
-      readonly fetch: typeof fetch | undefined;
-    }
-  | { readonly kind: "custom"; readonly open: (signal?: AbortSignal) => Promise<QueryTransport> };
-
 /** Options with their defaults filled and their fields copied. */
 export interface ResolvedQueryOptions {
-  readonly transport: ResolvedTransport;
+  readonly transport: QueryTransportDescriptor;
   readonly server: { readonly id: ServerID | number } | { readonly port: number } | undefined;
   readonly nickname: string | undefined;
   /** The categories the caller asked to register for; empty when `events` is unset. */
   readonly eventCategories: readonly QueryEventCategory[];
   /**
-   * Whether the transport the options name can deliver notifications. False
-   * for `web`; `undefined` for `custom`, whose transport object does not exist
-   * until it is opened, and which is checked then.
+   * Whether the descriptor declares notification support before opening:
+   * `false` for `webQuery`, `true` for `tcpQuery`/`sshQuery`, or `undefined`
+   * when only the opened transport can report it.
    */
   readonly notificationsSupported: boolean | undefined;
   /**
@@ -290,158 +198,31 @@ function nonEmpty(value: unknown, name: string): string {
   return value;
 }
 
-/** `guest` is `true` or left out: it is a decision, not a switch to set to false. */
-function guestFlag(value: unknown): boolean {
-  if (value === undefined) return false;
-  if (value !== true) {
-    throw new TypeError("transport.guest is `true` or left out: it is a decision, not a switch");
-  }
-  return true;
-}
-
-/**
- * The SSH login: a name and a password, or `guest` alone. Without `guest`,
- * missing credentials are an error rather than a guest connection.
- */
-function sshCredentials(
-  options: Record<string, unknown>,
-): { username: string; password: string } | { guest: true } {
-  if (guestFlag(options["guest"])) {
-    if (options["username"] !== undefined || options["password"] !== undefined) {
-      throw new TypeError(
-        "transport.username and transport.password were given with transport.guest; a guest logs in as `guest` with no password",
-      );
-    }
-    return { guest: true };
-  }
-  const missing = (name: string): string =>
-    `transport.${name} is a non-empty string; to connect without a login, as a guest, set transport.guest to true`;
-  const { username, password } = options;
-  if (typeof username !== "string" || username === "") throw new TypeError(missing("username"));
-  if (typeof password !== "string" || password === "") throw new TypeError(missing("password"));
-  return { username, password };
-}
-
-function port(value: unknown, name: string): number {
-  if (value === undefined) return -1; // replaced by the caller's default
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 65535) {
-    throw new RangeError(`${name} is an integer port from 1 to 65535`);
-  }
-  return value;
-}
-
-function transportOptions(transport: unknown): ResolvedTransport {
+function validateTransportDescriptor(transport: unknown): QueryTransportDescriptor {
   if (typeof transport !== "object" || transport === null) {
-    throw new TypeError("transport is an object");
-  }
-  const options = transport as Record<string, unknown>;
-  if (options["login"] !== undefined && options["kind"] !== "tcp") {
     throw new TypeError(
-      `transport.login belongs to the "tcp" transport; the ${String(options["kind"])} transport carries its own credentials`,
+      "transport is a QueryTransportDescriptor with an open() method (such as tcpQuery(), sshQuery() or webQuery())",
     );
   }
-  switch (options["kind"]) {
-    case "tcp": {
-      const host = nonEmpty(options["host"], "transport.host");
-      const raw = port(options["port"], "transport.port");
-      const connect = options["connect"];
-      if (connect !== undefined && typeof connect !== "function") {
-        throw new TypeError("transport.connect is a function");
-      }
-      const login = options["login"];
-      if (login !== undefined) {
-        if (typeof login !== "object" || login === null) {
-          throw new TypeError("transport.login is { name, password }");
-        }
-        const { name, password } = login as Record<string, unknown>;
-        nonEmpty(name, "transport.login.name");
-        if (typeof password !== "string") {
-          throw new TypeError("transport.login.password is a string");
-        }
-      }
-      return {
-        kind: "tcp",
-        host,
-        port: raw < 0 ? 10011 : raw,
-        connect: connect as TcpConnector | undefined,
-        login:
-          login === undefined ? undefined : { ...(login as { name: string; password: string }) },
-      };
-    }
-    case "ssh": {
-      const host = nonEmpty(options["host"], "transport.host");
-      const raw = port(options["port"], "transport.port");
-      const connection = options["connection"];
-      if (
-        connection !== undefined &&
-        typeof connection !== "function" &&
-        (typeof connection !== "object" || connection === null)
-      ) {
-        throw new TypeError("transport.connection is an SSH client or a factory for one");
-      }
-      // Asked here as well as when connecting: a client that could never
-      // connect, for want of a decision about the host key, is the caller's
-      // mistake and is reported when the client is made.
-      const decision = hostKeyDecision(options);
-      const address = { host, port: raw < 0 ? 10022 : raw };
-      // Built from the decision rather than copied, so each arm is made of
-      // exactly what it takes and the union needs no cast.
-      if (decision.kind === "connection") {
-        return {
-          kind: "ssh",
-          connect: { ...address, connection: connection as SshConnection },
-        };
-      }
-      const login = {
-        ...address,
-        ...sshCredentials(options),
-      };
-      switch (decision.kind) {
-        case "verifier":
-          return { kind: "ssh", connect: { ...login, hostKey: decision.verify } };
-        case "knownHosts":
-          return { kind: "ssh", connect: { ...login, knownHosts: decision.path } };
-        case "insecure":
-          return { kind: "ssh", connect: { ...login, insecureIgnoreHostKey: true } };
-      }
-    }
-    case "web": {
-      const fetchFn: unknown = options["fetch"];
-      if (fetchFn !== undefined && typeof fetchFn !== "function") {
-        throw new TypeError("transport.fetch is a function");
-      }
-      const url = nonEmpty(options["url"], "transport.url");
-      const guest = guestFlag(options["guest"]);
-      const apiKey = options["apiKey"];
-      if (guest) {
-        if (apiKey !== undefined) {
-          throw new TypeError(
-            "transport.apiKey and transport.guest were given together; a guest sends no api key",
-          );
-        }
-      } else if (typeof apiKey !== "string" || apiKey === "") {
-        throw new TypeError(
-          "transport.apiKey is a non-empty string; to connect without one, as a guest, set transport.guest to true",
-        );
-      }
-      return {
-        kind: "web",
-        url,
-        apiKey: guest ? undefined : apiKey,
-        fetch: fetchFn as typeof globalThis.fetch | undefined,
-      };
-    }
-    case "custom": {
-      const open = options["open"];
-      if (typeof open !== "function") throw new TypeError("transport.open is a function");
-      return {
-        kind: "custom",
-        open: open as (signal?: AbortSignal) => Promise<QueryTransport>,
-      };
-    }
-    default:
-      throw new TypeError('transport.kind is one of "tcp", "ssh", "web" or "custom"');
+  const descriptor = transport as Record<string, unknown>;
+  if (typeof descriptor["open"] !== "function") {
+    throw new TypeError(
+      "transport is a QueryTransportDescriptor with an open() method (such as tcpQuery(), sshQuery() or webQuery())",
+    );
   }
+  const supportsNotifications = descriptor["supportsNotifications"];
+  if (supportsNotifications !== undefined && typeof supportsNotifications !== "boolean") {
+    throw new TypeError("transport.supportsNotifications is a boolean");
+  }
+  const remoteHost = descriptor["remoteHost"];
+  if (remoteHost !== undefined && typeof remoteHost !== "string") {
+    throw new TypeError("transport.remoteHost is a string");
+  }
+  const onSessionOpen = descriptor["onSessionOpen"];
+  if (onSessionOpen !== undefined && typeof onSessionOpen !== "function") {
+    throw new TypeError("transport.onSessionOpen is a function");
+  }
+  return transport as QueryTransportDescriptor;
 }
 
 /**
@@ -488,14 +269,15 @@ export function assertEventsSupported(resolved: ResolvedQueryOptions): void {
  * hearing about before a connection is attempted.
  */
 export function normalizeQueryOptions(options: QueryClientOptions): ResolvedQueryOptions {
+  if (typeof options !== "object" || options === null) {
+    throw new TypeError("options is an object");
+  }
   // Plain JavaScript can still pass the old top-level `login`; dropping it
   // quietly would leave the caller unauthenticated and believing otherwise.
   if ((options as { login?: unknown }).login !== undefined) {
-    throw new TypeError(
-      "login is no longer a client option: give it to the tcp transport, as transport.login",
-    );
+    throw new TypeError("login is no longer a client option: pass it to tcpQuery({ ..., login })");
   }
-  const transport = transportOptions(options.transport);
+  const transport = validateTransportDescriptor(options.transport);
   const server = options.server;
   if (server !== undefined) {
     if (typeof server !== "object" || server === null) {
@@ -528,8 +310,7 @@ export function normalizeQueryOptions(options: QueryClientOptions): ResolvedQuer
     server: server === undefined ? undefined : { ...server },
     nickname,
     eventCategories: eventCategories(options.events),
-    // `web` is the only kind whose capability is known before it is opened.
-    notificationsSupported: transport.kind === "custom" ? undefined : transport.kind !== "web",
+    notificationsSupported: transport.supportsNotifications,
     eventsRequested: options.events !== undefined,
     reconnect: options.reconnect,
     commandMiddleware,

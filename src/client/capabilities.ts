@@ -12,19 +12,18 @@
  * with — so reading it costs no extra round trip. Only what holds for the
  * whole connection is kept here. The server's name, icon and banner can be
  * edited while a client is connected, so they are on the view, which follows
- * the edits: `view.serverName`, `view.serverIconID` and
- * `view.serverBannerImageURL`.
+ * the edits: `view.server.name`, `view.server.iconID`, and
+ * `view.server.bannerImageURL`.
  */
 
 import {
   asServerID,
   HostMessageMode,
   serverFamilyForVersion,
-  type ServerFamily,
-  type ServerID,
+  uidAlgorithmForVersion,
 } from "@honeybbq/teamspeak";
+import type { ServerFamily, ServerID, UIDAlgorithm } from "@honeybbq/teamspeak";
 import { parseUint64 } from "../core/internal.js";
-import { uidAlgorithmForVersion, type UIDAlgorithm } from "./crypto/identity.js";
 
 /** What a server said about itself in the handshake. */
 export interface ServerCapabilities {

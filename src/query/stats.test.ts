@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "./client.js";
 import { StreamTransport, type QueryStream } from "./stream.js";
-import { connectTcp } from "./tcp.js";
+import { connectTcp, tcpQuery } from "./tcp.js";
 import { WebQueryTransport } from "./web.js";
 import type { QueryTransport } from "./transport.js";
 
@@ -27,7 +27,7 @@ class Stream implements QueryStream {
 describe("QueryClient.stats", () => {
   it("is the zero value before a connection", () => {
     const client = new QueryClient({
-      transport: { kind: "tcp", host: "127.0.0.1", port: 1 },
+      transport: tcpQuery({ host: "127.0.0.1", port: 1 }),
     });
     expect(client.stats).toEqual({
       connectedAt: undefined,
@@ -50,7 +50,7 @@ describe("QueryClient.stats", () => {
       async close() {},
     };
     const client = new QueryClient({
-      transport: { kind: "custom", open: async () => transport },
+      transport: { open: async () => transport },
     });
     await client.connect();
     expect(client.stats).toEqual({

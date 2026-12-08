@@ -1,21 +1,13 @@
 /**
- * Avatars: the file name an avatar is stored under, and removing one's own
- * avatar.
+ * Avatars: the file name an avatar is stored under.
  *
  * An avatar is a file in channel 0's file area, and the server does not keep it
  * under the name it was uploaded with: it renames the file after the client
- * that owns it. See `uploadAvatar` and `downloadAvatar` in the client entry
- * point for the transfer itself.
+ * that owns it. See `@honeybbq/teamspeak/file/classic` and
+ * `@honeybbq/teamspeak/file/s3` for uploading, downloading, and removing avatars.
  */
 
-import { asChannelID } from "../command/ids.js";
 import type { UID } from "../command/ids.js";
-import type { CommandExecutor, CommandOptions } from "../command/request.js";
-import { ErrorCode } from "../errorcode.js";
-import { ServerError } from "../errors.js";
-import { deleteFile } from "./files.js";
-
-const CHANNEL_ZERO = asChannelID(0n);
 
 /** The letters a nibble is spelled with: `a` for 0 up to `p` for 15. */
 const NIBBLE_LETTERS = "abcdefghijklmnop";
@@ -45,26 +37,4 @@ export function avatarFileName(uid: UID | string): string {
     letters += NIBBLE_LETTERS[byte >> 4]! + NIBBLE_LETTERS[byte & 15]!;
   }
   return `avatar_${letters}`;
-}
-
-/**
- * Remove this client's own avatar: `ftdeletefile cid=0 name=/avatar_`, which,
- * as measured on both servers, deletes the caller's stored avatar file and
- * empties `client_flag_avatar`. Deleting the file by its stored name was
- * refused with 1540, and TS6's `clientavatardeleted` (given `cluid`) answered
- * OK without removing it; this is the removal that worked.
- * Resolves with true when an avatar was removed, false when there was none
- * (error 2054).
- */
-export async function removeAvatar(
-  client: CommandExecutor,
-  options?: CommandOptions,
-): Promise<boolean> {
-  try {
-    await deleteFile(client, CHANNEL_ZERO, "/avatar_", options);
-    return true;
-  } catch (error) {
-    if (error instanceof ServerError && error.code === ErrorCode.FileInvalidPath) return false;
-    throw error;
-  }
 }

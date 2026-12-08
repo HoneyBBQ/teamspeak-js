@@ -47,53 +47,35 @@ export interface JoinRequest {
     readonly viewer: ViewerIdentity;
 }
 
-// Warning: (ae-forgotten-export) The symbol "joinRequestCloseCauseValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const JoinRequestCloseCause: typeof joinRequestCloseCauseValues;
-
-// @public
-export type JoinRequestCloseCause = (typeof JoinRequestCloseCause)[keyof typeof JoinRequestCloseCause];
-
-// @public
-const joinRequestCloseCauseValues: {
+export const JoinRequestCloseCause: {
     readonly Withdrawn: "withdrawn";
     readonly Ended: "ended";
 };
+
+// @public
+export type JoinRequestCloseCause = (typeof JoinRequestCloseCause)[keyof typeof JoinRequestCloseCause];
 
 // @public
 export interface JoinRequestClosed {
     readonly cause: JoinRequestCloseCause;
 }
 
-// Warning: (ae-forgotten-export) The symbol "joinRequestEventNameValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const JoinRequestEventName: typeof joinRequestEventNameValues;
+export const JoinRequestEventName: {
+    readonly Closed: "closed";
+};
 
 // @public
 export type JoinRequestEventName = (typeof JoinRequestEventName)[keyof typeof JoinRequestEventName];
-
-// @public
-const joinRequestEventNameValues: {
-    readonly Closed: "closed";
-};
 
 // @public
 export interface JoinRequestEvents {
     closed: JoinRequestClosed;
 }
 
-// Warning: (ae-forgotten-export) The symbol "joinRequestStateValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const JoinRequestState: typeof joinRequestStateValues;
-
-// @public
-export type JoinRequestState = (typeof JoinRequestState)[keyof typeof JoinRequestState];
-
-// @public
-const joinRequestStateValues: {
+export const JoinRequestState: {
     readonly Pending: "pending";
     readonly Accepted: "accepted";
     readonly Denied: "denied";
@@ -101,6 +83,9 @@ const joinRequestStateValues: {
     readonly Withdrawn: "withdrawn";
     readonly Ended: "ended";
 };
+
+// @public
+export type JoinRequestState = (typeof JoinRequestState)[keyof typeof JoinRequestState];
 
 // @public
 export interface Peer {
@@ -113,16 +98,8 @@ export interface Peer {
     readonly streamId: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "peerCloseCauseValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const PeerCloseCause: typeof peerCloseCauseValues;
-
-// @public
-export type PeerCloseCause = (typeof PeerCloseCause)[keyof typeof PeerCloseCause];
-
-// @public
-const peerCloseCauseValues: {
+export const PeerCloseCause: {
     readonly Closed: "closed";
     readonly Left: "left";
     readonly Stopped: "stopped";
@@ -131,27 +108,25 @@ const peerCloseCauseValues: {
 };
 
 // @public
+export type PeerCloseCause = (typeof PeerCloseCause)[keyof typeof PeerCloseCause];
+
+// @public
 export interface PeerClosed {
     readonly cause: PeerCloseCause;
     readonly reason?: number | undefined;
 }
 
-// Warning: (ae-forgotten-export) The symbol "peerEventNameValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const PeerEventName: typeof peerEventNameValues;
-
-// @public
-export type PeerEventName = (typeof PeerEventName)[keyof typeof PeerEventName];
-
-// @public
-const peerEventNameValues: {
+export const PeerEventName: {
     readonly Offer: "offer";
     readonly Answer: "answer";
     readonly Candidate: "candidate";
     readonly Signal: "signal";
     readonly Closed: "closed";
 };
+
+// @public
+export type PeerEventName = (typeof PeerEventName)[keyof typeof PeerEventName];
 
 // @public
 export interface PeerEvents {
@@ -172,19 +147,14 @@ export interface PublishedStream {
     viewers(): readonly ViewerPeer[];
 }
 
-// Warning: (ae-forgotten-export) The symbol "publishedStreamEventNameValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const PublishedStreamEventName: typeof publishedStreamEventNameValues;
-
-// @public
-export type PublishedStreamEventName = (typeof PublishedStreamEventName)[keyof typeof PublishedStreamEventName];
-
-// @public
-const publishedStreamEventNameValues: {
+export const PublishedStreamEventName: {
     readonly Request: "request";
     readonly Ended: "ended";
 };
+
+// @public
+export type PublishedStreamEventName = (typeof PublishedStreamEventName)[keyof typeof PublishedStreamEventName];
 
 // @public
 export interface PublishedStreamEvents {
@@ -211,38 +181,41 @@ export interface RawSignal {
     readonly json: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "streamAccessibilityValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const StreamAccessibility: typeof streamAccessibilityValues;
-
-// @public
-export type StreamAccessibility = (typeof StreamAccessibility)[keyof typeof StreamAccessibility];
-
-// @public
-const streamAccessibilityValues: {
+export const StreamAccessibility: {
     readonly None: "none";
     readonly Public: "public";
     readonly Contacts: "contacts";
     readonly Private: "private";
 };
 
-// Warning: (ae-forgotten-export) The symbol "streamEndCauseValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const StreamEndCause: typeof streamEndCauseValues;
+export type StreamAccessibility = (typeof StreamAccessibility)[keyof typeof StreamAccessibility];
 
 // @public
-export type StreamEndCause = (typeof StreamEndCause)[keyof typeof StreamEndCause];
+export const StreamCommandName: {
+    readonly JoinStreamRequest: "joinstreamrequest";
+    readonly RequestStreamInfo: "requeststreaminfo";
+    readonly RespondJoinStreamRequest: "respondjoinstreamrequest";
+    readonly SetupStream: "setupstream";
+    readonly StopStream: "stopstream";
+    readonly StreamSignaling: "streamsignaling";
+};
 
 // @public
-const streamEndCauseValues: {
+export type StreamCommandName = (typeof StreamCommandName)[keyof typeof StreamCommandName];
+
+// @public
+export const StreamEndCause: {
     readonly Stopped: "stopped";
     readonly Server: "server";
     readonly Gone: "gone";
     readonly Disconnected: "disconnected";
     readonly Disposed: "disposed";
 };
+
+// @public
+export type StreamEndCause = (typeof StreamEndCause)[keyof typeof StreamEndCause];
 
 // @public
 export interface StreamEnded {
@@ -280,6 +253,21 @@ export class StreamJoinDeniedError extends TeamspeakError {
     readonly serverMessage: string;
     readonly streamId: string;
 }
+
+// @public
+export const StreamNotificationName: {
+    readonly JoinStreamRequest: "notifyjoinstreamrequest";
+    readonly RespondJoinStreamRequest: "notifyrespondjoinstreamrequest";
+    readonly StreamClientJoined: "notifystreamclientjoined";
+    readonly StreamClientLeft: "notifystreamclientleft";
+    readonly StreamInfo: "notifystreaminfo";
+    readonly StreamSignaling: "notifystreamsignaling";
+    readonly StreamStarted: "notifystreamstarted";
+    readonly StreamStopped: "notifystreamstopped";
+};
+
+// @public
+export type StreamNotificationName = (typeof StreamNotificationName)[keyof typeof StreamNotificationName];
 
 // @public
 export class StreamPayloadTooLargeError extends TeamspeakError {
@@ -334,16 +322,8 @@ export interface StreamsEventMap {
     warning: StreamWarning;
 }
 
-// Warning: (ae-forgotten-export) The symbol "streamsEventNameValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const StreamsEventName: typeof streamsEventNameValues;
-
-// @public
-export type StreamsEventName = (typeof StreamsEventName)[keyof typeof StreamsEventName];
-
-// @public
-const streamsEventNameValues: {
+export const StreamsEventName: {
     readonly Started: "started";
     readonly Updated: "updated";
     readonly Stopped: "stopped";
@@ -354,26 +334,24 @@ const streamsEventNameValues: {
 };
 
 // @public
+export type StreamsEventName = (typeof StreamsEventName)[keyof typeof StreamsEventName];
+
+// @public
 export interface StreamsOptions {
     readonly rememberDenied?: boolean | undefined;
 }
 
-// Warning: (ae-forgotten-export) The symbol "streamSourceValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const StreamSource: typeof streamSourceValues;
-
-// @public
-export type StreamSource = (typeof StreamSource)[keyof typeof StreamSource];
-
-// @public
-const streamSourceValues: {
+export const StreamSource: {
     readonly None: "none";
     readonly Camera: "camera";
     readonly Screen: "screen";
     readonly Window: "window";
     readonly Session: "session";
 };
+
+// @public
+export type StreamSource = (typeof StreamSource)[keyof typeof StreamSource];
 
 // @public
 export interface StreamStopOptions extends CommandOptions {
@@ -397,10 +375,10 @@ export class StreamsUnsupportedError extends TeamspeakError {
     readonly version: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "streamTransportValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const StreamTransport: typeof streamTransportValues;
+export const StreamTransport: {
+    readonly P2P: "p2p";
+};
 
 // @public
 export type StreamTransport = (typeof StreamTransport)[keyof typeof StreamTransport];
@@ -413,11 +391,6 @@ export class StreamTransportUnsupportedError extends TeamspeakError {
     readonly streamId: string;
     readonly transport: number;
 }
-
-// @public
-const streamTransportValues: {
-    readonly P2P: "p2p";
-};
 
 // @public
 export interface StreamView extends Peer {
@@ -440,18 +413,13 @@ export interface StreamWarning {
     readonly streamId: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "streamWarningCodeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const StreamWarningCode: typeof streamWarningCodeValues;
+export const StreamWarningCode: {
+    readonly OfferWithoutAudio: "offer-without-audio";
+};
 
 // @public
 export type StreamWarningCode = (typeof StreamWarningCode)[keyof typeof StreamWarningCode];
-
-// @public
-const streamWarningCodeValues: {
-    readonly OfferWithoutAudio: "offer-without-audio";
-};
 
 // @public
 export interface ViewerIdentity {

@@ -5,7 +5,9 @@ does the signalling of that: it finds the streams of the clients in view, publis
 and watches one. The video itself travels between the publisher and each viewer over
 WebRTC, which is yours: `Streams` hands you the SDP and the ICE candidates as strings and
 takes them back, so any WebRTC stack plugs in, in a browser, in Electron or in Node. The
-package has no WebRTC dependency.
+subpath has no WebRTC dependency, zero `node:*` imports, and zero `Buffer` usage (using
+`TextEncoder` for payload sizing), and owns its own `StreamCommandName` and
+`StreamNotificationName` constants.
 
 TeamSpeak does not document this protocol. The live tests run it against the TeamSpeak 6
 server 6.0.0-beta13.1, interop with the TeamSpeak 6 client 6.0.0-beta5 (macOS) was observed
@@ -137,15 +139,17 @@ happens before a listener is added is kept for the first listener, up to 256 of 
 
 ## Running WebRTC
 
-`Streams` carries strings and has no WebRTC stack of its own. Which one you use depends on
-where the code runs.
+`Streams` carries strings, has no WebRTC stack of its own, and is completely runtime-pure
+(zero `node:*` imports and zero `Buffer` usage), so its types and signalling logic bundle
+cleanly in browsers, Edge runtimes, and Electron renderers. Which WebRTC stack you use
+depends on where the code runs.
 
-`Client` speaks UDP through `node:dgram`, so it runs in Node only, and so does `Streams`
-with it. A browser cannot hold a `Client`; a page that wants a stream needs a Node process
-that holds the `Client` and does the signalling for it.
+Because the voice `Client` (`@honeybbq/teamspeak/client`) speaks UDP through `node:dgram`,
+a live `Client` runs in Node.js only. A browser page that wants a stream needs a Node
+process holding the `Client` (or a custom `StreamsClient` bridge) to relay signalling for it.
 
 **Node.** [werift](https://github.com/shinyoshiaki/werift-webrtc) is a WebRTC stack in
-TypeScript. `src/stream/webrtc.integration.test.ts` runs a publisher and a viewer over it
+TypeScript. The live WebRTC integration suite runs a publisher and a viewer over it
 against a live TeamSpeak 6 server: ICE connects and RTP flows, with `Streams` doing all of
 the signalling. It is the reference for publishing from
 Node. werift differs from the browser API: events are subscribed to

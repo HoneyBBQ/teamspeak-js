@@ -44,8 +44,6 @@ export async function getChannelDescription(
  * The client's `view.server` takes every answer in, whoever asked, less the
  * counters, so this is also how to bring it up to date after an edit the
  * server did not spell out. The answer goes to the asker alone.
- *
- * @experimental New in 1.x and may change in a minor release.
  */
 export async function getServerVariables(
   client: Client,
@@ -212,4 +210,30 @@ export function unmuteClients(
   options?: CommandOptions,
 ): Promise<void> {
   return sendMute(client, "clientunmute", clientIDs, options);
+}
+
+/**
+ * Set this client's own ServerQuery login name (`clientsetserverquerylogin`),
+ * and return the password the server generates for it.
+ *
+ * Voice protocol only: the answer arrives as a
+ * `notifyclientserverqueryloginpassword` notification that the voice client
+ * pairs with this command. A ServerQuery connection gets error 512 on TS3 and
+ * TS6 alike because its own client has no database record to attach the login
+ * to; use `addQueryLogin` from `@honeybbq/teamspeak/query` there. Needs
+ * `b_client_create_modify_serverquery_login`. The password is a secret the
+ * server shows only this once: store it, and do not log it.
+ */
+export async function setQueryLogin(
+  client: Client,
+  name: string,
+  options?: CommandOptions,
+): Promise<string> {
+  const rows = await client.send(
+    { command: "clientsetserverquerylogin", params: [["client_login_name", name]] },
+    options,
+  );
+  const password = rows[0]?.["client_login_password"] ?? "";
+  if (password === "") throw new NoDataError("clientsetserverquerylogin");
+  return password;
 }

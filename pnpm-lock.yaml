@@ -257,6 +257,13 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
+
+  test/seam:
+    dependencies:
+      '@honeybbq/teamspeak':
+        specifier: workspace:*
+        version: link:../..
+    devDependencies:
       werift:
         specifier: ^0.29.1
         version: 0.29.1

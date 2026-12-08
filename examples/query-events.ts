@@ -7,14 +7,13 @@
  *   QUERY_PASSWORD=... pnpm tsx examples/query-events.ts
  */
 
-import { QueryClient } from "@honeybbq/teamspeak/query";
+import { QueryClient, tcpQuery } from "@honeybbq/teamspeak/query";
 
 const query = new QueryClient({
-  transport: {
-    kind: "tcp",
+  transport: tcpQuery({
     host: process.env["QUERY_HOST"] ?? "127.0.0.1",
     login: { name: "serveradmin", password: process.env["QUERY_PASSWORD"] ?? "" },
-  },
+  }),
   server: { id: 1 },
   // Raw TCP on TeamSpeak 3 and SSH on TeamSpeak 6 accept these five. `bans` is
   // TeamSpeak 6 only; WebQuery accepts none, and refuses `events` at all.

@@ -1,5 +1,11 @@
-/** The values of the table below, before freezing. */
-const reasonValues = {
+/**
+ * Why a client moved or left view, as the server reports it (`reasonid`).
+ *
+ * The names are the ones `Reason` has in teamspeak-go.
+ * Events carry the reason as a plain number, since a server may send one this
+ * table does not name.
+ */
+export const Reason = {
   /** A client joining, or moving of its own accord. */
   None: 0,
   /** A client moved by someone else. */
@@ -25,14 +31,7 @@ const reasonValues = {
   /** The server instance shutting down. */
   ServerShutdown: 11,
 } as const;
-/**
- * Why a client moved or left view, as the server reports it (`reasonid`).
- *
- * The names are the ones `Reason` has in teamspeak-go.
- * Events carry the reason as a plain number, since a server may send one this
- * table does not name.
- */
-export const Reason: typeof reasonValues = /* @__PURE__ */ Object.freeze(reasonValues);
+Object.freeze(Reason);
 
 /** A known reason. */
 export type Reason = (typeof Reason)[keyof typeof Reason];
