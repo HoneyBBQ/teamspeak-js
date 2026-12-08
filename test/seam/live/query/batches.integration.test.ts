@@ -436,10 +436,13 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
             session.clients.get("web")?.serverFamily === "ts6" &&
             made.length === 0
           ) {
-            // Known TS6 beta13/14 WebQuery server race (see docs/serverquery-responses.md):
-            // while a Server Admin voice client is connected, WebQuery sporadically answers
-            // status ok with an empty body even though the ban rules were created (verified
-            // by `rules` above and the client disconnects below).
+            // Temporary workaround for a known TS6 beta13/14 WebQuery server bug
+            // (reported upstream; see docs/serverquery-responses.md): while a Server
+            // Admin voice client is connected, WebQuery sporadically answers status ok
+            // with an empty body even though the ban rules were created (verified by
+            // `rules` above and the client disconnects below).
+            // TODO: remove this branch once TeamSpeak 6 fixes the upstream bug and
+            // restore strict ban ID matching for TS6 WebQuery.
           } else
             expect(made.map(String).sort(compareText)).toEqual(
               rules.map((r) => String(r.id)).sort(compareText),
