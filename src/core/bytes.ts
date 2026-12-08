@@ -37,7 +37,7 @@ export function fromNodeWritable(stream: {
   let settled = false;
   let errorFired = false;
   let closeFired = false;
-  let wakeDrain: ((error?: Error) => void) | undefined;
+  let wakeDrain: ((error: Error) => void) | undefined;
   let sinkController: WritableStreamDefaultController | undefined;
 
   const detachClose = (): void => {
@@ -125,10 +125,9 @@ export function fromNodeWritable(stream: {
               : new Error("Writable stream aborted", { cause: signal.reason }),
           );
         };
-        wakeDrain = (error?: Error): void => {
+        wakeDrain = (error: Error): void => {
           cleanup();
-          if (error !== undefined) reject(error);
-          else resolve();
+          reject(error);
         };
         if (signal.aborted) {
           onAbort();
@@ -142,7 +141,6 @@ export function fromNodeWritable(stream: {
       settled = true;
       detachClose();
       detachError();
-      if (failure !== undefined) throw failure;
       // Deliberately do not call stream.end() so a single Node Writable can
       // receive multiple sequential transfers.
     },

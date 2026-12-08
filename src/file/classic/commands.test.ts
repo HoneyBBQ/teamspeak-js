@@ -288,24 +288,36 @@ describe("listFilesRecursive", () => {
 
 describe("directory, delete, rename, stop, listActive, and init commands", () => {
   it("creates directories, deletes single/multiple/empty paths, and renames within or across channels", async () => {
-    const { client, lines } = recording([], [], [], [], []);
+    const { client, lines } = recording([], [], [], [], [], [], [], []);
     await createDirectory(client, cid, "nested", { password: "p1" });
+    await createDirectory(client, cid, "plain");
     await deleteFile(client, cid, []);
     await deleteFile(client, cid, "one.txt");
     await deleteFile(client, cid, ["/a.txt", "b.txt"], { password: "p2" });
-    await renameFile(client, cid, "old.txt", "new.txt", { password: "p3" });
+    await renameFile(client, cid, "old.txt", "new.txt");
+    await renameFile(client, cid, "old.txt", "new.txt", {
+      password: "p3",
+      targetChannelID: asChannelID(0n),
+    });
     await renameFile(client, cid, "old.txt", "/moved.txt", {
       password: "p3",
       targetChannelID: asChannelID(5n),
       targetChannelPassword: "p4",
     });
+    await renameFile(client, cid, "old.txt", "/moved2.txt", {
+      targetChannelID: asChannelID(5n),
+      onSent: () => {},
+    });
 
     expect(lines).toEqual([
       "ftcreatedir cid=2 dirname=\\/nested cpw=HASH(p1)",
+      "ftcreatedir cid=2 dirname=\\/plain cpw=",
       "ftdeletefile cid=2 cpw= name=\\/one.txt",
       "ftdeletefile cid=2 cpw=HASH(p2) name=\\/a.txt|name=\\/b.txt",
+      "ftrenamefile cid=2 oldname=\\/old.txt newname=\\/new.txt cpw=",
       "ftrenamefile cid=2 oldname=\\/old.txt newname=\\/new.txt cpw=HASH(p3)",
       "ftrenamefile cid=2 oldname=\\/old.txt newname=\\/moved.txt cpw=HASH(p3) tcid=5 tcpw=HASH(p4)",
+      "ftrenamefile cid=2 oldname=\\/old.txt newname=\\/moved2.txt cpw= tcid=5 tcpw=",
     ]);
   });
 

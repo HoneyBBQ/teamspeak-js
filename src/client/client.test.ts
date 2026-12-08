@@ -1191,4 +1191,57 @@ describe("Client.address and Client.remoteHost", () => {
     await expect(connecting).rejects.toThrow();
     expect(client.remoteHost).toBeUndefined();
   });
+
+  it("clears ambient voiceResponseContext when sendCommand or nested send runs inside commandMiddleware", async () => {
+    const sent: string[] = [];
+    let nestedAnswer: Array<Record<string, string>> | undefined;
+
+    const feed = async (...lines: string[]): Promise<void> => {
+      for (const line of lines) {
+        clientInternals(client).handler.onPacket?.(commandPacket(line));
+      }
+      await settle();
+    };
+
+    const client = await silentServerClient({
+      commandMiddleware: [
+        (next) => async (request, options) => {
+          if (request.command === "customspec") {
+            // Raw exec inside a withVoiceResponse middleware must NOT inherit the outer spec.
+            const rawPromise = client.exec("whoami");
+            await until(() => sent.some((l) => l.startsWith("whoami ")));
+            const rawLine = sent.find((l) => l.startsWith("whoami "))!;
+            const rawRc = /return_code=(\S+)/.exec(rawLine)![1]!;
+            await feed(`clid=1 client_id=1`, `error id=0 msg=ok return_code=${rawRc}`);
+            nestedAnswer = await rawPromise;
+            // Shallow-clone request to prove pre-middleware capture preserves custom ResponseSpec.
+            return next({ ...request }, options);
+          }
+          return next(request, options);
+        },
+      ],
+    });
+    const connecting = client.connect();
+    await until(() => clientInternals(client).handler.isOpen);
+    completeCryptoInit(clientInternals(client).crypt);
+    clientInternals(client).clid = 5;
+    clientInternals(client).markConnected();
+    await connecting;
+    await feed("channellistfinished");
+    onSentLine((_client, line) => sent.push(line));
+
+    try {
+      const spec = { notifications: ["notifycustomanswer"] };
+      const pending = client.send(withVoiceResponse({ command: "customspec" }, spec));
+      await until(() => sent.some((l) => l.startsWith("customspec ")));
+      const rc = /return_code=(\S+)/.exec(sent.find((l) => l.startsWith("customspec "))!)![1]!;
+      await feed(`notifycustomanswer value=42`, `error id=0 msg=ok return_code=${rc}`);
+
+      expect(await pending).toEqual([{ value: "42" }]);
+      expect(nestedAnswer).toEqual([{ clid: "1", client_id: "1" }]);
+    } finally {
+      onSentLine(undefined);
+      await client.disconnect({ signal: AbortSignal.timeout(50) });
+    }
+  });
 });

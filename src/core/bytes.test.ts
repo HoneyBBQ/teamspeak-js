@@ -127,7 +127,7 @@ describe("fromNodeWritable", () => {
     expect(closeMock.listenerCount("close")).toBe(0);
   });
 
-  it("unblocks a backpressured write on abort and cleans up all listeners", async () => {
+  it("unblocks a backpressured write on abort (Error and non-Error reasons) and cleans up all listeners", async () => {
     const mock = new MockNodeWritable();
     mock.writeReturn = false;
 
@@ -136,6 +136,8 @@ describe("fromNodeWritable", () => {
     const reason = new Error("cancelled");
 
     const writePromise = writer.write(new Uint8Array([1, 2, 3]));
+    await Promise.resolve();
+    expect(mock.listenerCount("drain")).toBe(1);
     const abortPromise = writer.abort(reason);
 
     await expect(writePromise).rejects.toBe(reason);
@@ -144,6 +146,77 @@ describe("fromNodeWritable", () => {
     expect(mock.listenerCount("drain")).toBe(0);
     expect(mock.listenerCount("error")).toBe(0);
     expect(mock.listenerCount("close")).toBe(0);
+
+    // Non-Error abort reason is wrapped with cause.
+    const mock2 = new MockNodeWritable();
+    mock2.writeReturn = false;
+    const writer2 = fromNodeWritable(mock2).getWriter();
+    const writePromise2 = writer2.write(new Uint8Array([4, 5]));
+    await Promise.resolve();
+    const abortPromise2 = writer2.abort("plain-reason");
+
+    await expect(writePromise2).rejects.toMatchObject({
+      message: "Writable stream aborted",
+      cause: "plain-reason",
+    });
+    await abortPromise2;
+    expect(mock2.listenerCount("drain")).toBe(0);
+    expect(mock2.listenerCount("error")).toBe(0);
+    expect(mock2.listenerCount("close")).toBe(0);
+  });
+
+  it("handles write callback errors, duplicate failures, and post-close events safely", async () => {
+    // 1. Write callback reports an error asynchronously while backpressured.
+    const cbMock = new MockNodeWritable();
+    let capturedCb: ((error?: Error | null) => void) | undefined;
+    cbMock.writeImpl = (_chunk, cb) => {
+      capturedCb = cb;
+      return false;
+    };
+    const cbWriter = fromNodeWritable(cbMock).getWriter();
+    const pending = cbWriter.write(new Uint8Array([1]));
+    await Promise.resolve();
+    const cbErr = new Error("write cb failed");
+    capturedCb?.(cbErr);
+    // Second error after failure must be ignored cleanly.
+    capturedCb?.(new Error("duplicate"));
+    cbMock.emit("close");
+    await expect(pending).rejects.toBe(cbErr);
+
+    // 2. Write callback reports an error synchronously on write() returning true.
+    const syncCbMock = new MockNodeWritable();
+    const syncCbErr = new Error("sync cb failed");
+    syncCbMock.writeImpl = (_chunk, cb) => {
+      cb?.(syncCbErr);
+      return true;
+    };
+    const syncCbWriter = fromNodeWritable(syncCbMock).getWriter();
+    await expect(syncCbWriter.write(new Uint8Array([1]))).rejects.toBe(syncCbErr);
+
+    // 3. Callback arriving after normal close is ignored safely.
+    const lateMock = new MockNodeWritable();
+    let lateCb: ((error?: Error | null) => void) | undefined;
+    lateMock.writeImpl = (_chunk, cb) => {
+      lateCb = cb;
+      return true;
+    };
+    const lateWriter = fromNodeWritable(lateMock).getWriter();
+    await lateWriter.write(new Uint8Array([7]));
+    await lateWriter.close();
+    expect(() => lateCb?.(new Error("late error"))).not.toThrow();
+
+    // 4. Write callback delivering async error while idle fails subsequent close().
+    const idleErrMock = new MockNodeWritable();
+    let idleCb: ((error?: Error | null) => void) | undefined;
+    idleErrMock.writeImpl = (_chunk, cb) => {
+      idleCb = cb;
+      return true;
+    };
+    const idleWriter = fromNodeWritable(idleErrMock).getWriter();
+    await idleWriter.write(new Uint8Array([8]));
+    const idleBoom = new Error("async idle failure");
+    idleCb?.(idleBoom);
+    await expect(idleWriter.closed).rejects.toBe(idleBoom);
   });
 
   it("cleans up listeners when abort is called while idle", async () => {

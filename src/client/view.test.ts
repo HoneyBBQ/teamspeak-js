@@ -1284,4 +1284,31 @@ describe("the view of random group and server notifications", () => {
     }
     await client.disconnect({ signal: AbortSignal.timeout(1) });
   });
+
+  it("ignores malformed, negative, zero, and out-of-range numeric ViewServer fields while preserving raw", async () => {
+    const { client, sockets } = makeClient();
+    const { connecting } = await open(client, sockets);
+    send(client, sockets[0]!, ...ts3Welcome);
+    await connecting;
+    await client.view.whenReady();
+
+    send(
+      client,
+      sockets[0]!,
+      "notifyserveredited virtualserver_maxclients=99999999999999999999999 virtualserver_reserved_slots=abc virtualserver_hostbanner_gfx_interval=-5 virtualserver_default_server_group=0 virtualserver_default_channel_group=abc virtualserver_default_channel_admin_group=999999999999999999999999999 virtualserver_hostbanner_url=\\s",
+    );
+    await settle();
+
+    expect(client.view.server.maxClients).toBeUndefined();
+    expect(client.view.server.reservedSlots).toBeUndefined();
+    expect(client.view.server.bannerIntervalMs).toBeUndefined();
+    expect(client.view.server.defaultServerGroup).toBeUndefined();
+    expect(client.view.server.defaultChannelGroup).toBeUndefined();
+    expect(client.view.server.defaultChannelAdminGroup).toBeUndefined();
+    expect(client.view.server.bannerURL).toBeUndefined();
+    expect(client.view.server.raw["virtualserver_maxclients"]).toBe("99999999999999999999999");
+    expect(client.view.server.raw["virtualserver_hostbanner_gfx_interval"]).toBe("-5");
+
+    await client.disconnect({ signal: AbortSignal.timeout(1) });
+  });
 });
