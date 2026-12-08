@@ -217,6 +217,22 @@ describe("fromNodeWritable", () => {
     const idleBoom = new Error("async idle failure");
     idleCb?.(idleBoom);
     await expect(idleWriter.closed).rejects.toBe(idleBoom);
+
+    // 5. Synchronous abort triggered inside stream.write() before drain registration.
+    const syncAbortMock = new MockNodeWritable();
+    const syncAbortReason = new Error("aborted during write");
+    const syncAbortSink = fromNodeWritable(syncAbortMock);
+    const syncAbortWriter = syncAbortSink.getWriter();
+    let syncAbortPromise: Promise<void> | undefined;
+    syncAbortMock.writeImpl = () => {
+      syncAbortPromise = syncAbortWriter.abort(syncAbortReason);
+      return false;
+    };
+    await expect(syncAbortWriter.write(new Uint8Array([9]))).rejects.toBe(syncAbortReason);
+    await syncAbortPromise;
+    expect(syncAbortMock.listenerCount("drain")).toBe(0);
+    expect(syncAbortMock.listenerCount("error")).toBe(0);
+    expect(syncAbortMock.listenerCount("close")).toBe(0);
   });
 
   it("cleans up listeners when abort is called while idle", async () => {
