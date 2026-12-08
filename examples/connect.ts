@@ -55,7 +55,9 @@ async function main(): Promise<void> {
 
   console.log(`[example] connecting to ${ADDR}…`);
   await client.connect({ signal: AbortSignal.timeout(30_000) });
-  console.log(`[example] handshake complete, clid=${client.clientID}`);
+  console.log(
+    `[example] handshake complete, clid=${client.clientID} peer=${client.remoteHost ?? "unknown"}`,
+  );
 
   // List channels
   try {

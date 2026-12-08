@@ -35,14 +35,14 @@ client.on("textMessage", async (msg) => {
   }
 });
 
+await client.connect({ signal: AbortSignal.timeout(15_000) });
+
 for await (const frame of client.events("voiceData")) {
   // Per-speaker Opus packets with sequence numbers & monotonic timestamps
   if (frame.data.length > 0 && frame.codec === Codec.OpusVoice) {
     // Feed into your jitter buffer or decoder
   }
-}
-
-await client.connect({ signal: AbortSignal.timeout(15_000) });`;
+}`;
 
 const features = [
   {
@@ -71,11 +71,11 @@ const features = [
   },
   {
     icon: CloudUpload,
-    badge: "Presigned HTTPS & TCP",
-    title: "S3 & Classic File Transfer",
+    badge: "TCP & Presigned HTTPS",
+    title: "Classic & S3 File Transfer",
     description:
-      "Upload, resume, stream, and manage channel files, avatars, and CRC32 icons over classic file-transfer TCP sockets or TeamSpeak 6 S3-compatible bucket storage.",
-    href: "/docs/guide#s3-file-transfer",
+      "Dedicated ./file/classic (TCP 30033) and ./file/s3 (TeamSpeak 6 presigned HTTPS with SSRF egress guard) subpaths with Web Streams, avatars, icons, and bound handles.",
+    href: "/docs/guide#file-transfers",
   },
   {
     icon: Cpu,
@@ -99,34 +99,51 @@ const entryPoints = [
   {
     specifier: "@honeybbq/teamspeak",
     summary:
-      "Shared core: 100+ typed commands, branded IDs, ErrorCode, permissions, and event types.",
+      "Shared core: dual-protocol typed commands, branded IDs, ErrorCode, ChannelTree, Web Streams (ByteSource/ByteSink/fromNodeWritable), and event types. Zero node:*.",
     href: "/docs/api/core",
     stability: "Stable",
   },
   {
     specifier: "@honeybbq/teamspeak/client",
     summary:
-      "UDP voice Client, immutable Identity, SRV/TSDNS Resolver, classic & S3 file transfers.",
+      "UDP voice Client (address, remoteHost, typed view.server), immutable Identity, SRV/TSDNS Resolver, voice-only commands, and defaultClientShouldRetry.",
     href: "/docs/api/client",
     stability: "Stable",
   },
   {
-    specifier: "@honeybbq/teamspeak/stream",
-    summary: "TeamSpeak 6 P2P screen-share signalling (Streams, PublishedStream, StreamView).",
-    href: "/docs/api/stream",
-    stability: "@experimental",
+    specifier: "@honeybbq/teamspeak/file/classic",
+    summary:
+      "Classic TCP (30033) file transfers, channel-0 avatars/icons, Web Streams data plane (FileTransferDialer, fromNodeSocket), and FileTransfer handle.",
+    href: "/docs/api/file-classic",
+    stability: "Stable",
+  },
+  {
+    specifier: "@honeybbq/teamspeak/versions",
+    summary:
+      "Curated table of frozen signed ClientVersion descriptors accepted by TS3 & TS6 servers.",
+    href: "/docs/api/versions",
+    stability: "Stable",
   },
   {
     specifier: "@honeybbq/teamspeak/query",
-    summary: "QueryClient administration over raw TCP, SSH (ssh2), and HTTP/HTTPS WebQuery.",
+    summary:
+      "QueryClient with webQuery, tcpQuery, and sshQuery descriptors, querylogin* commands, and defaultQueryShouldRetry.",
     href: "/docs/api/query",
     stability: "@experimental",
   },
   {
-    specifier: "@honeybbq/teamspeak/versions",
-    summary: "Curated table of signed client versions and Ed25519 signatures accepted by servers.",
-    href: "/docs/api/versions",
-    stability: "Stable",
+    specifier: "@honeybbq/teamspeak/file/s3",
+    summary:
+      "TeamSpeak 6 S3 presigned HTTPS file transfers, SSRF egress guard, channel-0 S3 avatars/icons, and S3Files handle. Zero node:*.",
+    href: "/docs/api/file-s3",
+    stability: "@experimental",
+  },
+  {
+    specifier: "@honeybbq/teamspeak/stream",
+    summary:
+      "TeamSpeak 6 P2P screen-share signalling (Streams, PublishedStream, StreamView). Zero node:* and zero Buffer.",
+    href: "/docs/api/stream",
+    stability: "@experimental",
   },
 ];
 
@@ -309,11 +326,12 @@ export default function HomePage() {
                 Modular Architecture
               </p>
               <h2 className="mt-2 text-2xl font-bold tracking-tight text-fd-foreground sm:text-3xl">
-                Five focused entry points
+                Seven orthogonal entry points
               </h2>
               <p className="mt-2 text-sm text-fd-muted-foreground">
-                Import only the protocol layer your process needs. Errors live alongside the entry
-                point that throws them.
+                Depth-1 Star DAG with zero cross-imports and deliberately no{" "}
+                <code className="font-mono text-xs text-fd-foreground">./file</code> barrel. Import
+                only the protocol layer and stability tier your runtime needs.
               </p>
             </div>
 
@@ -355,10 +373,10 @@ export default function HomePage() {
               </Link>
               <span className="text-fd-muted-foreground">&middot;</span>
               <Link
-                href="/docs/api/client"
+                href="/docs/api"
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-fd-primary hover:underline"
               >
-                Explore Voice Client &amp; S3 API
+                Explore All 7 Entry Points
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>

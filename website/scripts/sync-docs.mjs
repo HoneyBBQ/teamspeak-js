@@ -93,7 +93,7 @@ const MODULES = [
     status: "experimental",
     sourcePath: "src/stream/index.ts",
     description:
-      "TeamSpeak 6 peer-to-peer WebRTC screen and camera signalling: Streams, PublishedStream, StreamView, IncomingJoinRequest, and error classes.",
+      "TeamSpeak 6 peer-to-peer WebRTC screen and camera signalling: Streams, PublishedStream, StreamView, JoinRequest, and error classes (zero node:* and zero Buffer).",
   },
   {
     name: "@honeybbq/teamspeak/query",
@@ -276,7 +276,7 @@ const introBody = `
 \`@honeybbq/teamspeak\` is an independent, pure-TypeScript client SDK for **TeamSpeak 3** and **TeamSpeak 6** servers. It implements the full encrypted UDP voice protocol, administrative ServerQuery transports, TeamSpeak 6 WebRTC screen-share signalling, and both classic TCP and S3 presigned file transfers — with zero native C++ addons and no proprietary TeamSpeak SDK binaries.
 
 <Callout title="Runtime Requirements" type="info">
-  **Node.js 22.12 or newer** and **TypeScript 5.2+** are required (ESM only). Upgrading from \`@honeybbq/teamspeak-client\` \`0.x\`? Read [Migrating to 1.0](/docs/migrating-to-1-0).
+  **Node.js 22.12 or newer** is required for the UDP voice \`Client\` and default TCP/SSH/file sockets, and **TypeScript 5.2+** is required (ESM only). The runtime-pure entry points (\`.\`, \`./versions\`, \`./stream\`, \`./query\` with \`webQuery\`, \`./file/classic\` with a custom \`FileTransferDialer\`, and \`./file/s3\` data plane) also bundle for **Browser, Edge, Cloudflare Workers, Deno, and Bun**. Upgrading from \`0.x\` or an earlier \`1.0\` beta? Read [Migrating to 1.0](/docs/migrating-to-1-0).
 </Callout>
 
 ## Installation
@@ -304,7 +304,7 @@ const introBody = `
   </Tab>
 </Tabs>
 
-For SSH ServerQuery (\`kind: "ssh"\` on port \`10022\`), install the optional peer dependency \`ssh2\`:
+For SSH ServerQuery (\`sshQuery\` on port \`10022\`), install the optional peer dependency \`ssh2\`:
 
 \`\`\`bash
 npm install ssh2
@@ -312,7 +312,7 @@ npm install ssh2
 
 ## Entry Points
 
-\`@honeybbq/teamspeak\` is organized into seven focused subpath exports so each runtime imports only the protocol surface and error classes it uses:
+\`@honeybbq/teamspeak\` is organized into **seven orthogonal subpath exports** in a Depth-1 Star DAG (zero cross-imports among subpaths, and deliberately **no \`./file\` barrel**) so each runtime imports only the protocol surface, stability tier, and error classes it uses:
 
 | Import | What it exports | Stability | Guide / Reference |
 | :--- | :--- | :--- | :--- |
@@ -351,9 +351,10 @@ process.on("SIGINT", () => void client.disconnect());
 
 | Target | Supported |
 | :--- | :--- |
-| TeamSpeak 3 | Voice protocol, classic TCP file transfer, and ServerQuery (raw TCP, SSH, HTTP proxy) |
-| TeamSpeak 6 | Voice protocol, classic & S3 file transfer, ServerQuery (SSH & HTTP/HTTPS WebQuery), and P2P screen-share signalling |
-| Node.js | \`22.12+\` (CI tests \`22.12\`, \`24\`, and \`26\`) |
+| TeamSpeak 3 | Voice protocol, classic TCP file transfer, and ServerQuery (raw TCP, SSH, HTTP/HTTPS WebQuery) |
+| TeamSpeak 6 | Voice protocol, classic & S3 file transfer, ServerQuery (SSH & HTTP/HTTPS WebQuery, including guest), and P2P screen-share signalling |
+| Node.js | \`22.12+\` (CI tests \`22.12\`, \`24\`, and \`26\`); required for \`./client\` and default TCP/SSH/file sockets |
+| Browser / Edge / Workers / Deno / Bun | \`.\`, \`./versions\`, \`./stream\`, \`./query\` (\`webQuery\`), \`./file/classic\` (control commands or custom \`FileTransferDialer\`), and \`./file/s3\` data plane |
 | TypeScript | \`5.2+\` (\`exactOptionalPropertyTypes\` compatible; supports \`using\` / \`await using\` \`Disposable\`) |
 
 ## Related Projects
@@ -389,7 +390,7 @@ const HANDWRITTEN_DOCS = [
     title: "Configuration",
     sidebarTitle: "Configuration",
     description:
-      "Every ClientOptions, ReconnectOptions, KeepAliveOptions, VoiceSendOptions, and diagnostics_channel tracing hook.",
+      "ClientOptions, QueryClientOptions, FileTransferDefaults, S3Defaults, ReconnectOptions, ClientTrace, and diagnostics_channel tracing.",
   },
   {
     src: "migrating-to-1.0.md",
@@ -397,7 +398,7 @@ const HANDWRITTEN_DOCS = [
     title: "Migrating to 1.0",
     sidebarTitle: "Migrating to 1.0",
     description:
-      "Step-by-step migration guide from @honeybbq/teamspeak-client 0.x to @honeybbq/teamspeak 1.0.",
+      "Step-by-step migration guide from @honeybbq/teamspeak-client 0.x and 1.0 prereleases (beta.32) to the v1 architecture.",
   },
   {
     src: "streams.md",
@@ -431,7 +432,7 @@ const HANDWRITTEN_DOCS = [
     title: "Design Conventions",
     sidebarTitle: "Design",
     description:
-      "Core SDK design principles: branded IDs, serialized listeners, explicit AbortSignal budgets, and subpath boundaries.",
+      "Narrow ports, bound handles vs stateless functions, ViewServer, branded IDs, errors, stability tiers, and explicit non-goals.",
   },
   {
     src: "compatibility.md",
@@ -439,7 +440,7 @@ const HANDWRITTEN_DOCS = [
     title: "Compatibility",
     sidebarTitle: "Compatibility",
     description:
-      "Supported TeamSpeak 3 & 6 server versions, Node.js and TypeScript floors, runtime environments, and Go SDK parity.",
+      "Entry-point stability matrix, Node.js vs Browser/Edge/Workers/Deno/Bun runtime support, and Go SDK parity.",
   },
   {
     src: "architecture.md",
@@ -447,7 +448,7 @@ const HANDWRITTEN_DOCS = [
     title: "Architecture",
     sidebarTitle: "Architecture",
     description:
-      "Internal packet pipeline, cryptographic handshake, EAX transport, command assembly, and module layering.",
+      "Depth-1 Star DAG, 7 orthogonal subpaths, private runtime imports maps, internal response correlation, and source layout.",
   },
   {
     src: "voice-protocol-responses.md",
@@ -701,7 +702,7 @@ const apiOverviewBody = `
 | [\`@honeybbq/teamspeak/client\`](/docs/api/client) | Stable | ${moduleCounts.get("client")} symbols | Voice protocol \`Client\`, \`Identity\`, SRV/TSDNS \`Resolver\`, \`ServerView\`, and \`diagnostics_channel\` tracing. |
 | [\`@honeybbq/teamspeak/file/classic\`](/docs/api/file-classic) | Stable | ${moduleCounts.get("file-classic")} symbols | Classic TCP (\`30033\`) file transfers, channel-0 avatars/icons, Web Streams data plane, and \`FileTransfer\`. |
 | [\`@honeybbq/teamspeak/file/s3\`](/docs/api/file-s3) | \`@experimental\` | ${moduleCounts.get("file-s3")} symbols | TeamSpeak 6 S3 presigned HTTPS file transfers, channel-0 S3 avatars/icons, and \`S3Files\`. |
-| [\`@honeybbq/teamspeak/stream\`](/docs/api/stream) | \`@experimental\` | ${moduleCounts.get("stream")} symbols | TeamSpeak 6 P2P WebRTC screen-share signalling: \`Streams\`, \`PublishedStream\`, \`StreamView\`, \`IncomingJoinRequest\`, and stream errors. |
+| [\`@honeybbq/teamspeak/stream\`](/docs/api/stream) | \`@experimental\` | ${moduleCounts.get("stream")} symbols | TeamSpeak 6 P2P WebRTC screen-share signalling: \`Streams\`, \`PublishedStream\`, \`StreamView\`, \`JoinRequest\`, and stream errors. |
 | [\`@honeybbq/teamspeak/query\`](/docs/api/query) | \`@experimental\` | ${moduleCounts.get("query")} symbols | \`QueryClient\` administration over raw TCP (\`10011\`), SSH (\`10022\`), and HTTP/HTTPS WebQuery (\`10080\`/\`10443\`). |
 | [\`@honeybbq/teamspeak/versions\`](/docs/api/versions) | Stable | ${moduleCounts.get("versions").toLocaleString()} symbols | Signed official \`ClientVersion\` descriptors (\`Windows_*\`, \`Linux_*\`, \`macOS_*\`, \`Android_*\`, \`iOS_*\`) accepted by TS3 & TS6 servers. |
 

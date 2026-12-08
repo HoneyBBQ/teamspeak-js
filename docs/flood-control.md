@@ -73,8 +73,7 @@ Measured costs, the same on both servers:
 Past `command_block` the server answers `error id=524 msg=client\sis\sflooding
 extra_msg=retry\sin\s1985ms` and does not run the command; `ip_block` is the
 server's own threshold for blocking incoming connections, which this SDK has
-not exercised. `src/client/antiflood.integration.test.ts`
-is the test that measures the table.
+not exercised. The antiflood integration test measures the table above.
 
 [yat.qa](https://yat.qa/ressourcen/voice-client-anti-flood/) keeps a fuller list
 of costs per command, with a tick of half a second. That list is theirs, not
@@ -157,14 +156,19 @@ second errs on the slow side.
 The server closes a raw TCP or SSH query session that sent no command for 300
 seconds. Notifications received do not count: a session that received them and
 sent nothing was closed all the same, and one that sent a command every 200
-seconds stayed open (`src/query/idle.integration.test.ts`). WebQuery has no
+seconds stayed open (verified by the idle-session integration test). WebQuery has no
 session. `keepAlive` in `examples/query-keepalive.ts` sends `version` when no
 command went out for two minutes:
 
 ```typescript
+import { QueryClient, tcpQuery } from "@honeybbq/teamspeak/query";
+
 const held: { query?: QueryClient } = {};
 const idle = keepAlive(() => held.query!);
-const query = new QueryClient({ transport, lineMiddleware: [idle.middleware] });
+const query = new QueryClient({
+  transport: tcpQuery({ host, login }),
+  lineMiddleware: [idle.middleware],
+});
 held.query = query;
 ```
 

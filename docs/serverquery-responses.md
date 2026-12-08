@@ -419,7 +419,8 @@ unique identifier answers 512 on both servers, and `messagelist` stays empty.
   functions would report "no data". `QueryClient` reads such a row as the
   `ServerError` it is. The keys it returns are the keys the parsers read:
   `ftkey`, `port`, `clientftfid`, `serverftfid`, and `seekpos` or `size`. The
-  transfer connection itself, `uploadFileData` and `downloadFileData`, worked
+  transfer connection itself, `uploadFileData` and `downloadFileData` (in
+  `@honeybbq/teamspeak/file/classic`), worked
   with a key from a `QueryClient` on both servers, and a file written came back
   byte for byte. The answers carry no `ip` (nor does the voice protocol's), so
   the transfer port is dialled on the host the connection uses. A download with

@@ -46,6 +46,8 @@ const LEGACY_DOC_REDIRECTS = {
   "modules/_honeybbq_teamspeak.html": "../docs/api/core/",
   "modules/_honeybbq_teamspeak_client.html": "../docs/api/client/",
   "modules/_honeybbq_teamspeak_query.html": "../docs/api/query/",
+  "modules/_honeybbq_teamspeak_file_classic.html": "../docs/api/file-classic/",
+  "modules/_honeybbq_teamspeak_file_s3.html": "../docs/api/file-s3/",
   "modules/_honeybbq_teamspeak_stream.html": "../docs/api/stream/",
   "modules/_honeybbq_teamspeak_versions.html": "../docs/api/versions/",
 };

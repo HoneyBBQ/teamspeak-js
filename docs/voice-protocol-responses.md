@@ -24,9 +24,14 @@ three shapes:
 Notifications carry no `return_code`, so nothing on the wire says which command
 one answers. The two stream notifications that answer `setupstream` and
 `requeststreaminfo` are the exceptions and echo it, as do the answers to the
-TeamSpeak 6 S3 file transfer commands (below). That pairing is a property
-of the command, recorded in `src/core/command/responses.ts`; the client consults
-it for every command it sends, including raw ones passed to `exec`.
+TeamSpeak 6 S3 file transfer commands (below). For stable core commands, that
+pairing is recorded in `src/core/command/responses.ts`, which the client consults
+for every command it sends (including raw lines passed to `exec`). Experimental
+subpaths (`@honeybbq/teamspeak/file/s3` and `@honeybbq/teamspeak/stream`) own
+their own command/notification tables (`S3CommandName`/`S3NotificationName`,
+`StreamCommandName`/`StreamNotificationName`) and attach their response rules
+per request via the package-internal `withVoiceResponse` symbol, which
+`Client.send` captures before running `commandMiddleware`.
 
 The same notification can also arrive unprompted — `notifyservergrouplist`
 after someone else edits a group, `notifychannelcreated` for every channel
