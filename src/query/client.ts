@@ -2,7 +2,6 @@ import {
   AlreadyConnectedError,
   ClientStatus,
   CommandTimeoutError,
-  ErrorCode,
   NotConnectedError,
   Reason,
   ServerError,
@@ -38,22 +37,18 @@ import {
   parseServerError,
   resolveBackoffPolicy,
 } from "../core/internal.js";
-import type { QueryTransport, QueryTransportStats } from "./transport.js";
-import { connectTcp } from "./tcp.js";
-import { connectSsh } from "./ssh.js";
-import { WebQueryTransport } from "./web.js";
-import { GuestAccessError, QueryAuthError } from "./errors.js";
+import { normalizeRemoteHost, type QueryTransport, type QueryTransportStats } from "./transport.js";
 import { LATE_ROW_GRACE_MS, LATE_ROW_QUIET_MS, hasLateRow, lateRowsOf } from "./late-rows.js";
 import {
   assertEventsSupported,
   normalizeQueryOptions,
   type QueryClientOptions,
   type QueryEventCategory,
+  type ResolvedQueryOptions,
 } from "./options.js";
-import type { ResolvedQueryOptions, ResolvedTransport } from "./options.js";
-import { defaultShouldRetry, noteConnectFailure } from "./reconnect.js";
+import { defaultQueryShouldRetry, noteConnectFailure } from "./reconnect.js";
 
-export type { QueryClientOptions, QueryEventsOption, QueryTransportOptions } from "./options.js";
+export type { QueryClientOptions, QueryEventsOption } from "./options.js";
 export { QueryEventCategory } from "./options.js";
 
 /**
@@ -79,8 +74,15 @@ export { QueryEventCategory } from "./options.js";
  */
 export interface QueryEventMap extends ServerEventMap, SessionEventMap {}
 
-/** The values of the table below, before freezing. */
-const queryEventNameValues = {
+/**
+ * The names of the events `QueryClient.on()` takes, as constants.
+ * `on(QueryEventName.TextMessage, ...)` and `on("textMessage", ...)` are the
+ * same call, and both give the listener the same payload type.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
+ */
+export const QueryEventName = {
   /** A text message to this client, its channel or the server. */
   TextMessage: "textMessage",
   /** A client coming into view, including every client already there on connecting. */
@@ -115,16 +117,7 @@ const queryEventNameValues = {
   /** A kick from the server or from its channel; a kick from the server also ends the connection. */
   Kicked: "kicked",
 } as const;
-/**
- * The names of the events `QueryClient.on()` takes, as constants.
- * `on(QueryEventName.TextMessage, ...)` and `on("textMessage", ...)` are the
- * same call, and both give the listener the same payload type.
- *
- * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
- * change in a minor release.
- */
-export const QueryEventName: typeof queryEventNameValues =
-  /* @__PURE__ */ Object.freeze(queryEventNameValues);
+Object.freeze(QueryEventName);
 /**
  * One of {@link QueryEventName}, and so a key of {@link QueryEventMap}. May
  * gain members in a minor release: a `switch` over it needs a default case.
@@ -146,18 +139,9 @@ const _eventMapCoversEventNames: [Exclude<QueryEventName, keyof QueryEventMap>] 
 /** How long a command waits for its answer unless told otherwise. */
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
 
-/**
- * Over SSH, how long a command waits for its answer before the client writes an
- * empty line to release a reply the server may be holding, and how often it
- * writes one after that. See `#execOnce`, and "Server behaviour the SDK works around" in `docs/serverquery-responses.md`.
- */
-const SSH_NUDGE_AFTER_MS = 2_000;
-const SSH_NUDGE_EVERY_MS = 1_000;
-
 /** How long each reconnection attempt may take. */
 const RECONNECT_ATTEMPT_TIMEOUT_MS = 30_000;
 
-/** The commands `connect()` runs on the session's own path, so a middleware never sees them. */
 interface Subscription {
   readonly listener: (payload: unknown) => void;
   removed: boolean;
@@ -182,23 +166,23 @@ interface Pending {
 
 /**
  * A ServerQuery client: runs the typed commands from `@honeybbq/teamspeak` over
- * one of the three ServerQuery transports, and delivers the notifications the
- * server sends as the core's typed events.
+ * any {@link QueryTransportDescriptor} ({@link webQuery}, {@link tcpQuery},
+ * {@link sshQuery}, or custom), and delivers the notifications the server sends
+ * as the core's typed events.
  *
  * ServerQuery answers one command at a time, in order: data lines, then an
  * `error` line that ends the answer. So commands are queued and sent one after
  * another; a {@link QueryClientOptions.lineMiddleware} that waits holds every
  * command behind it. The client never paces its commands, resends a refused one
  * or keeps an idle session open: the server's flood limit and idle timeout are
- * the caller's to meet (see `docs/flood-control.md`). Notifications (`notify…`) can arrive at any point and are not part of an
- * answer.
+ * the caller's to meet (see `docs/flood-control.md`). Notifications (`notify…`)
+ * can arrive at any point and are not part of an answer.
  *
- * The transport is given as a {@link QueryClientOptions.transport} description
- * rather than an open connection, so the client can build it again when it
- * reconnects.
+ * The transport is given as a {@link QueryTransportDescriptor} rather than an
+ * open connection, so the client can open a fresh transport when it reconnects.
  *
  * @experimental New in 1.x and may change in a minor release: the options, the
- * transport union and the event map are all still settling.
+ * transport descriptor contract and the event map are all still settling.
  */
 export class QueryClient implements CommandExecutor, AsyncDisposable {
   #options: ResolvedQueryOptions;
@@ -277,10 +261,9 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
   /**
    * Whether the transport delivers notifications, as it reports.
    *
-   * For a `tcp`, `ssh` or `web` transport this is the kind's own truth, known
-   * when the client is made. A `custom` transport can only say once it has
-   * been opened, so until then this is `undefined` and a listener is accepted
-   * rather than guessed at; the first connection settles it.
+   * For descriptors that declare `supportsNotifications` (such as `tcpQuery`,
+   * `sshQuery` and `webQuery`) this is known at construction. A custom
+   * descriptor that omits it settles on first connection.
    */
   #notifications: boolean | undefined;
 
@@ -345,9 +328,23 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
   }
 
   /**
+   * The normalized bare peer host of the active connection (without port or
+   * IPv6 brackets, such as `"127.0.0.1"` or `"::1"`), or `undefined` when
+   * disconnected or using a transport that declares no peer host (such as
+   * {@link webQuery}).
+   *
+   * @experimental Part of the entry, which may change in a minor release.
+   */
+  get remoteHost(): string | undefined {
+    return this.#status === ClientStatus.Connected
+      ? normalizeRemoteHost(this.#options.transport.remoteHost)
+      : undefined;
+  }
+
+  /**
    * What the current connection reports about itself: its kind, where it
    * points, when it opened and how many bytes went each way, for a metrics
-   * exporter. Read-only. A client with no connection, and a `custom` transport
+   * exporter. Read-only. A client with no connection, and a custom transport
    * that keeps no counts, report no kind, an empty address, no open time and
    * zero bytes. A reconnection starts the counts again.
    *
@@ -369,10 +366,9 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * The transport carrying this connection, or `undefined` when there is none.
    *
    * Read-only, and the transport is the interface the client itself talks
-   * over. The socket underneath is not exposed:
-   * a caller that needs it supplies the seam instead (the `connect` option of
-   * a `tcp` transport, or `connection` of an `ssh` one), where it is theirs to
-   * keep.
+   * over. The socket underneath is not exposed: a caller that needs it supplies
+   * the seam instead (the `connect` option of {@link tcpQuery}, or `connection`
+   * of {@link sshQuery}), where it is theirs to keep.
    *
    * @experimental Part of the entry, which may change in a minor release.
    */
@@ -396,13 +392,13 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
   // ---- Connection -----------------------------------------------------------
 
   /**
-   * Connect and set the session up: open the transport, then `login` (the raw
-   * TCP transport's `login` option), `use`, `version`, the notification registrations, and one client
-   * list.
+   * Connect and set the session up: open the transport, run any descriptor
+   * `onSessionOpen` hook (such as `login` for {@link tcpQuery}), then `use`,
+   * `version`, `whoami`, the notification registrations, and one client list.
    *
-   * The transport's `login` and the `server` option are applied here rather than left to the
-   * caller so that a reconnection is the same session as the first connection
-   * was.
+   * The descriptor's session setup and the `server` option are applied here
+   * rather than left to the caller so that a reconnection is the same session
+   * as the first connection was.
    *
    * A failure rejects with its cause and leaves the client disconnected; the
    * transport it opened is closed. `signal` bounds only the connecting: once
@@ -441,7 +437,7 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
     const generation = this.#generation;
     this.#status = ClientStatus.Connecting;
     try {
-      await this.#establish(signal, generation);
+      await this.#establishSession(signal, generation);
     } catch (error) {
       this.#failConnection(error);
       throw error;
@@ -456,35 +452,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * session. `connect()` and the reconnect loop share it, so a reconnection is
    * the same session the first connection was.
    */
-  async #establish(signal: AbortSignal | undefined, generation: number): Promise<void> {
-    try {
-      await this.#establishSession(signal, generation);
-    } catch (error) {
-      throw this.#guestRefusal(error) ?? error;
-    }
-  }
-
-  /**
-   * The refusal of a guest connection by a server with no guest access, as
-   * itself: 5124 over WebQuery, a failed `guest` authentication over SSH.
-   */
-  #guestRefusal(error: unknown): GuestAccessError | undefined {
-    const transport = this.#options.transport;
-    if (transport.kind === "web" && transport.apiKey === undefined) {
-      if (error instanceof ServerError && error.code === ErrorCode.APIKeyMissing) {
-        return new GuestAccessError(error, error.code);
-      }
-    } else if (
-      transport.kind === "ssh" &&
-      (transport.connect as { guest?: unknown }).guest === true
-    ) {
-      if (error instanceof QueryAuthError) return new GuestAccessError(error);
-    }
-    return undefined;
-  }
-
   async #establishSession(signal: AbortSignal | undefined, generation: number): Promise<void> {
-    const transport = await this.#openTransport(signal);
+    const transport = await this.#options.transport.open(signal === undefined ? {} : { signal });
     // Given up on while the transport was being opened: it is closed rather
     // than installed, and the caller hears that nothing is connected.
     if (generation !== this.#generation || this.#status !== ClientStatus.Connecting) {
@@ -492,10 +461,10 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
       throw new NotConnectedError();
     }
 
-    // A custom transport only says here whether it can deliver notifications,
-    // so a request to register for them is checked here rather than only at
-    // construction. The transport is closed first: the option is the caller's
-    // mistake, and leaving a connection open behind it helps nobody.
+    // A custom descriptor may leave `supportsNotifications` unset until the
+    // transport is opened, so a request to register for them is checked here
+    // too. The transport is closed first: leaving a connection open behind an
+    // invalid option helps nobody.
     this.#notifications = transport.supportsNotifications;
     try {
       assertEventsSupported({ ...this.#options, notificationsSupported: this.#notifications });
@@ -517,14 +486,9 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
     transport.onLine = (line) => this.#handleLine(line);
     transport.onClose = (error) => this.#handleClose(error);
 
-    const { transport: resolvedTransport, server, nickname } = this.#options;
-    const login = resolvedTransport.kind === "tcp" ? resolvedTransport.login : undefined;
-    if (login !== undefined) {
-      await this.login(login.name, login.password, { signal }).catch((error: unknown) => {
-        noteConnectFailure("login", error);
-        throw error;
-      });
-    }
+    await this.#options.transport.onSessionOpen?.(this, signal);
+
+    const { server, nickname } = this.#options;
     // Not `use()`: this session learns who it is, and who is there, once, below.
     if (server !== undefined) {
       await this.#select(server, { nickname, signal }).catch((error: unknown) => {
@@ -655,8 +619,9 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * Log in with a query account. Over WebQuery the api key does this, and the
    * server refuses the command; over SSH the session is logged in already.
    *
-   * Public because a caller driving the client by hand needs it: `connect()`
-   * runs it from the tcp transport's `login` option, and this is the same `login` command.
+   * Public because a caller driving the client by hand needs it: {@link tcpQuery}
+   * runs it from its `login` option in `onSessionOpen`, and this is the same
+   * `login` command.
    *
    * On TeamSpeak 3 a failed login gets the caller's IP address banned for 600
    * seconds, so a retry loop on a wrong password locks itself out of every
@@ -681,7 +646,7 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    *
    * Not served over WebQuery, whose api key is the login: the server refuses it
    * there (5120, command not in api key scope). A reconnect logs in again from
-   * the `login` option.
+   * {@link tcpQuery}'s `login` option.
    *
    * The client's own id and the roster it kept are cleared, as they belong to
    * the server that was left. `use` still selects a server afterwards, as a
@@ -715,9 +680,9 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * the server refuses that with none selected: the first successful `use`
    * registers them.
    *
-   * A reconnect starts over from the options the client was made with: it logs
-   * in, selects `server` and registers `events` again, and does not repeat a
-   * `use` made by hand.
+   * A reconnect starts over from the options the client was made with: it runs
+   * `onSessionOpen`, selects `server` and registers `events` again, and does
+   * not repeat a `use` made by hand.
    *
    * @experimental Part of the entry, which may change in a minor release.
    */
@@ -844,10 +809,11 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
    * is rethrown on its own, from a microtask, so it surfaces as an
    * `uncaughtException` just as an EventEmitter listener's would.
    *
-   * With the WebQuery transport no server event can ever arrive, so this throws
-   * a `TypeError` for one rather than accepting a listener that would never
-   * run. `connected` and `disconnected` are still accepted: they come from the
-   * client, not the server.
+   * With a transport that delivers no notifications (such as {@link webQuery})
+   * no server event can ever arrive, so this throws a `TypeError` for one
+   * rather than accepting a listener that would never run. `connected` and
+   * `disconnected` are still accepted: they come from the client, not the
+   * server.
    *
    * @experimental Part of the entry, which may change in a minor release.
    */
@@ -987,37 +953,6 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
 
   // ---- Private -------------------------------------------------------------
 
-  /** Build and open the transport the options describe. */
-  async #openTransport(signal: AbortSignal | undefined): Promise<QueryTransport> {
-    const transport: ResolvedTransport = this.#options.transport;
-    switch (transport.kind) {
-      case "tcp":
-        return connectTcp({
-          host: transport.host,
-          port: transport.port,
-          connect: transport.connect,
-          signal,
-        });
-      case "ssh":
-        return connectSsh({ ...transport.connect, signal });
-      case "web":
-        return new WebQueryTransport({
-          url: transport.url,
-          ...(transport.apiKey === undefined ? { guest: true } : { apiKey: transport.apiKey }),
-          fetch: transport.fetch,
-          serverID: serverIDOf(this.#options.server),
-        });
-      case "custom":
-        return transport.open(signal);
-      default:
-        // Every kind is handled above; a value from outside this module's
-        // types would otherwise open nothing and hang the attempt.
-        throw new TypeError(
-          `unknown transport kind ${String((transport as { kind: unknown }).kind)}`,
-        );
-    }
-  }
-
   /** The server's `version` string, and nothing else of the answer. */
   async #getVersion(signal: AbortSignal | undefined): Promise<string> {
     const rows = await this.exec("version", { signal });
@@ -1108,8 +1043,6 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
     if (this.#closed || this.#transport === null) throw new NotConnectedError();
     const text = line.text;
 
-    let nudger: ReturnType<typeof setTimeout> | undefined;
-    let nudgerStopped = false;
     let onAbort: (() => void) | undefined;
     const answered = new Promise<Array<Record<string, string>>>((resolve, reject) => {
       this.#pending = { command: line.name, rows: [], resolve, reject };
@@ -1123,7 +1056,6 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
     const sending = { failed: false };
     let abandonedByUs = false;
     const transport = this.#transport;
-    const nudges = this.#options.transport.kind === "ssh";
     // Ended with the command, so that a request nobody waits for any more is
     // not left running to answer the next command; see `QueryTransport.send`.
     const sendAbort = new AbortController();
@@ -1135,23 +1067,6 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
         const fire = once?.fire;
         if (once !== undefined) once.fire = undefined;
         fire?.();
-        // On TeamSpeak 6 over SSH the server may hold back the last line of a
-        // reply, usually `error id=0 msg=ok`, until the client writes again;
-        // an empty line releases it and gets no answer of its own. This was
-        // measured on TeamSpeak 6 6.0.0-beta13.1 (about one command in a
-        // thousand under load, mostly with notifications registered), and only
-        // on SSH: raw TCP and WebQuery do not show it. The empty line is
-        // harmless on a server that holds nothing back. So once the command
-        // has waited 2 seconds, and every second after, an empty line is
-        // written, until its answer arrives or it ends by timeout, cancel or
-        // close (`finally` below). See "Server behaviour the SDK works around"
-        // in `docs/serverquery-responses.md`.
-        if (!nudges || nudgerStopped) return;
-        const nudge = (): void => {
-          nudger = setTimeout(nudge, SSH_NUDGE_EVERY_MS);
-          transport.send("").catch(() => {});
-        };
-        nudger = setTimeout(nudge, SSH_NUDGE_AFTER_MS);
       },
       (error: unknown) => {
         // A send that fails after the command gave up will not be answered.
@@ -1165,8 +1080,6 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
       return await answered;
     } finally {
       sendAbort.abort();
-      nudgerStopped = true;
-      clearTimeout(nudger);
       if (onAbort) signal.removeEventListener("abort", onAbort);
       if (this.#pending !== null) {
         const gone = this.#pending;
@@ -1203,7 +1116,10 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
         pending.reject(refusal);
         return;
       }
-      const late = this.#options.transport.kind === "web" ? undefined : lateRowsOf(pending.command);
+      // Only streaming transports can emit rows out-of-order after `error`:
+      // request/response transports (`supportsNotifications: false`) deliver
+      // the full response before emitting `error`.
+      const late = this.#notifications === false ? undefined : lateRowsOf(pending.command);
       const hasRow = late !== undefined && hasLateRow(late, pending.rows);
       if (late === undefined || (hasRow && late.several !== true)) {
         pending.resolve(pending.rows);
@@ -1463,7 +1379,7 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
     let retry: boolean;
     let threw = false;
     try {
-      retry = (options.shouldRetry ?? defaultShouldRetry)(err, attempt);
+      retry = (options.shouldRetry ?? defaultQueryShouldRetry)(err, attempt);
     } catch (failure) {
       this.#logger.error("shouldRetry threw; not reconnecting", { error: String(failure) });
       retry = false;
@@ -1475,8 +1391,8 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
 
   /**
    * Retry a dropped connection according to the reconnect policy: every
-   * attempt re-opens the transport and reruns the whole setup, `login` and
-   * `use` included.
+   * attempt re-opens the transport and reruns the whole setup, `onSessionOpen`
+   * and `use` included.
    *
    * A refused `login` or `use` ends the loop, through the default
    * `shouldRetry`: the credentials or the target are wrong, and the same ones
@@ -1586,11 +1502,6 @@ function kickedEvent(event: {
       ? { banDurationMs: event.banDurationMs }
       : {}),
   };
-}
-
-/** The server id a WebQuery transport addresses, from the `server` option. */
-function serverIDOf(server: ResolvedQueryOptions["server"]): ServerID | number | undefined {
-  return server !== undefined && "id" in server ? server.id : undefined;
 }
 
 /** Sleep, or wake early once `signal` aborts. Resolves either way, never rejects. */

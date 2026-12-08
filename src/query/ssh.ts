@@ -1,8 +1,18 @@
-import { readFile } from "node:fs/promises";
-import { MissingDependencyError, QueryAuthError, SshHostKeyError } from "./errors.js";
-import { KnownHosts, fingerprintOf, keyTypeOf } from "./knownhosts.js";
 import { StreamTransport } from "./stream.js";
 import type { QueryStream } from "./stream.js";
+import { combineSignals, normalizeRemoteHost } from "./transport.js";
+import type { QueryTransport, QueryTransportDescriptor, QueryTransportStats } from "./transport.js";
+// Wave 3: switch to "#ssh-connect"
+import { openDefaultSshConnection } from "./node-ssh-connect.js";
+
+/**
+ * Over SSH, how long a command waits for its answer before the transport writes
+ * an empty line to release a reply TeamSpeak 6 may be holding, and how often it
+ * writes one after that. See "Server behaviour the SDK works around" in
+ * `docs/serverquery-responses.md`.
+ */
+const SSH_NUDGE_AFTER_MS = 2_000;
+const SSH_NUDGE_EVERY_MS = 1_000;
 
 /**
  * The part of an SSH client this transport uses: `ssh2`'s `Client` is one, and
@@ -263,9 +273,8 @@ export interface SshDialTarget {
  * `servernotifyregister` is the Guest group's permission to give or withhold,
  * so a `QueryClient` that names no `events` registers for none.
  * A server that offers no guest access (TeamSpeak 3 has none, and TeamSpeak 6
- * can be started with `--query-ssh-allow-guest=0`) fails the login, which a
- * `QueryClient` reports as a `GuestAccessError` whose `cause` is the
- * {@link QueryAuthError}.
+ * can be started with `--query-ssh-allow-guest=0`) fails the login with a
+ * {@link GuestAccessError} whose `cause` is the {@link QueryAuthError}.
  *
  * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
  * change in a minor release.
@@ -343,9 +352,6 @@ export interface SshSuppliedConnectionOptions {
  * How a ServerQuery over SSH is reached, without the cancellation: one of
  * {@link SshDialOptions} and {@link SshSuppliedConnectionOptions}.
  *
- * What a `QueryClient`'s `ssh` transport is built from, so that the two cannot
- * drift apart.
- *
  * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
  * change in a minor release.
  */
@@ -378,6 +384,27 @@ export type HostKeyDecision =
   /** The caller supplied the connection, so the key was theirs to check. */
   | { readonly kind: "connection" };
 
+/** Parameters handed to the runtime-specific default SSH opener. */
+export interface DefaultSshConnectParams {
+  /** The server's host. */
+  readonly host: string;
+  /** The server's SSH port. */
+  readonly port: number;
+  /** Resolved login credentials (`guest` has `password: undefined` and `guest: true`). */
+  readonly login: {
+    readonly username: string;
+    readonly password: string | undefined;
+    readonly guest: boolean;
+  };
+  /** The validated host key policy for dialling. */
+  readonly decision: Exclude<HostKeyDecision, { readonly kind: "connection" }>;
+  /** Abandons the connection attempt. */
+  readonly signal: AbortSignal | undefined;
+}
+
+/** Runtime-specific default SSH opener (`node-ssh-connect` on Node, stub elsewhere). */
+export type DefaultSshOpener = (params: DefaultSshConnectParams) => Promise<StreamTransport>;
+
 /**
  * What the decision reads. Every member is `unknown`: the types of
  * {@link SshOptions} already make a wrong combination a compile error, and this
@@ -398,9 +425,9 @@ export interface SshChoice {
  *
  * Fails closed: with none of the three there is no policy, and this throws
  * rather than choose one. Two is a `TypeError`, since a caller who passed both
- * has not decided which is authoritative. Runs when a client is built as well
- * as when it connects, so a missing decision is heard about before the first
- * attempt.
+ * has not decided which is authoritative. Runs when a descriptor is built as
+ * well as when connecting, so a missing decision is heard about before the
+ * first attempt.
  *
  * The same rule as the types state, for the callers they do not reach.
  */
@@ -449,24 +476,214 @@ export function hostKeyDecision(options: SshChoice): HostKeyDecision {
   );
 }
 
-/**
- * `ssh2`, or a `MissingDependencyError` naming it. Loaded on demand: it is an
- * optional peer dependency, so importing it at the top of this module would
- * make it a requirement of the whole entry point — including the TCP and
- * WebQuery transports, which need nothing but Node.
- */
-async function loadSsh2(): Promise<{ Client: new () => SshClient }> {
-  try {
-    return await import("ssh2");
-  } catch (error) {
+interface ValidatedSshOptions {
+  readonly host: string;
+  readonly port: number;
+  readonly decision: HostKeyDecision;
+  readonly connection: SshConnection | undefined;
+  readonly login:
+    | { readonly username: string; readonly password: string | undefined; readonly guest: boolean }
+    | undefined;
+  readonly signal: AbortSignal | undefined;
+}
+
+function validateSshOptions(options: SshOptions): ValidatedSshOptions {
+  if (typeof options !== "object" || options === null) {
+    throw new TypeError("options is an object");
+  }
+  const raw = options as unknown as Record<string, unknown>;
+  const host = raw["host"];
+  if (typeof host !== "string" || host === "") {
+    throw new TypeError("host is a non-empty string");
+  }
+  const rawPort = raw["port"];
+  let port = 10022;
+  if (rawPort !== undefined) {
     if (
-      typeof error === "object" &&
-      error !== null &&
-      (error as { code?: unknown }).code === "ERR_MODULE_NOT_FOUND"
+      typeof rawPort !== "number" ||
+      !Number.isInteger(rawPort) ||
+      rawPort < 1 ||
+      rawPort > 65535
     ) {
-      throw new MissingDependencyError();
+      throw new RangeError("port is an integer port from 1 to 65535");
     }
-    throw error;
+    port = rawPort;
+  }
+  const connection = raw["connection"];
+  if (
+    connection !== undefined &&
+    typeof connection !== "function" &&
+    (typeof connection !== "object" || connection === null)
+  ) {
+    throw new TypeError("connection is an SSH client or a factory for one");
+  }
+  const decision = hostKeyDecision(options);
+  // The login is read only where this module dials: a supplied client is
+  // authenticated already. Checked here, so a missing one fails before ssh2 is
+  // loaded or anything is opened.
+  const login = decision.kind === "connection" ? undefined : loginOf(options);
+  return {
+    host,
+    port,
+    decision,
+    connection: connection as SshConnection | undefined,
+    login,
+    signal: options.signal,
+  };
+}
+
+/** Open a shell over a caller-supplied SSH client (already connected & verified). */
+async function openSuppliedSsh(
+  connection: SshConnection,
+  host: string,
+  port: number,
+  signal: AbortSignal | undefined,
+): Promise<StreamTransport> {
+  signal?.throwIfAborted();
+  const ssh = typeof connection === "function" ? await connection() : connection;
+  if (signal?.aborted === true) {
+    ssh.end();
+    signal.throwIfAborted();
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const failed = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      reject(error);
+    };
+    const onAbort = (): void => {
+      ssh.end();
+      failed(signal!.reason as Error);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    ssh.shell(false, (error, channel) => {
+      if (error) {
+        ssh.end();
+        failed(error);
+        return;
+      }
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      // `ssh2` reports a failure after the handshake on the connection, and the
+      // stream closes with it.
+      ssh.on("error", (failure) => channel.emit("error", failure));
+      channel.once("close", () => ssh.end());
+      resolve(
+        new StreamTransport(channel, () => ssh.end(), {
+          transport: "ssh",
+          address: `${host}:${port}`,
+        }),
+      );
+    });
+  });
+}
+
+async function connectValidatedSsh(
+  validated: ValidatedSshOptions,
+  signal: AbortSignal | undefined,
+): Promise<StreamTransport> {
+  if (validated.decision.kind === "connection") {
+    return openSuppliedSsh(validated.connection!, validated.host, validated.port, signal);
+  }
+  return openDefaultSshConnection({
+    host: validated.host,
+    port: validated.port,
+    login: validated.login!,
+    decision: validated.decision,
+    signal,
+  });
+}
+
+/**
+ * Wraps an SSH {@link StreamTransport} with the TeamSpeak 6 held-reply empty
+ * line nudge.
+ *
+ * On TeamSpeak 6 over SSH the server may hold back the last line of a reply,
+ * usually `error id=0 msg=ok`, until the client writes again; an empty line
+ * releases it and gets no answer of its own. This was measured on TeamSpeak 6
+ * 6.0.0-beta13.1 (about one command in a thousand under load, mostly with
+ * notifications registered), and only on SSH: raw TCP and WebQuery do not show
+ * it. The empty line is harmless on a server that holds nothing back.
+ *
+ * Once a command sent with a cancellation `signal` has waited 2 seconds, and
+ * every second after, an empty line is written until the command ends (signaled
+ * via `signal` abort) or the transport closes.
+ */
+class SshNudgeTransport implements QueryTransport {
+  readonly supportsNotifications = true;
+
+  #inner: StreamTransport;
+  #onClose: ((error: Error | undefined) => void) | null = null;
+  #closed = false;
+  #nudger: ReturnType<typeof setTimeout> | undefined;
+  #nudgeSignal: AbortSignal | undefined;
+  #nudgeAbort: (() => void) | undefined;
+
+  constructor(inner: StreamTransport) {
+    this.#inner = inner;
+    this.#inner.onClose = (error) => {
+      this.#closed = true;
+      this.#stopNudge();
+      this.#onClose?.(error);
+    };
+  }
+
+  get onLine(): ((line: string) => void) | null {
+    return this.#inner.onLine;
+  }
+
+  set onLine(handler: ((line: string) => void) | null) {
+    this.#inner.onLine = handler;
+  }
+
+  get onClose(): ((error: Error | undefined) => void) | null {
+    return this.#onClose;
+  }
+
+  set onClose(handler: ((error: Error | undefined) => void) | null) {
+    this.#onClose = handler;
+  }
+
+  async send(line: string, options?: { readonly signal?: AbortSignal }): Promise<void> {
+    this.#stopNudge();
+    await this.#inner.send(line);
+    const signal = options?.signal;
+    if (this.#closed || signal === undefined || signal.aborted || line === "") return;
+    const stop = (): void => this.#stopNudge();
+    this.#nudgeSignal = signal;
+    this.#nudgeAbort = stop;
+    signal.addEventListener("abort", stop, { once: true });
+    const nudge = (): void => {
+      if (this.#closed || signal.aborted) {
+        this.#stopNudge();
+        return;
+      }
+      this.#nudger = setTimeout(nudge, SSH_NUDGE_EVERY_MS);
+      this.#inner.send("").catch(() => {});
+    };
+    this.#nudger = setTimeout(nudge, SSH_NUDGE_AFTER_MS);
+  }
+
+  stats(): QueryTransportStats {
+    return this.#inner.stats();
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true;
+    this.#stopNudge();
+    await this.#inner.close();
+  }
+
+  #stopNudge(): void {
+    clearTimeout(this.#nudger);
+    this.#nudger = undefined;
+    if (this.#nudgeSignal !== undefined && this.#nudgeAbort !== undefined) {
+      this.#nudgeSignal.removeEventListener("abort", this.#nudgeAbort);
+    }
+    this.#nudgeSignal = undefined;
+    this.#nudgeAbort = undefined;
   }
 }
 
@@ -485,114 +702,45 @@ async function loadSsh2(): Promise<{ Client: new () => SshClient }> {
  * change in a minor release.
  */
 export async function connectSsh(options: SshOptions): Promise<StreamTransport> {
-  const { host, port = 10022, signal, connection } = options;
-  const decision = hostKeyDecision(options);
-  // The login is read only where this module dials: a supplied client is
-  // authenticated already. Checked here, so a missing one fails before ssh2 is
-  // loaded or anything is opened.
-  const login = connection === undefined ? loginOf(options) : undefined;
-  signal?.throwIfAborted();
-  const verify = await verifierFor(decision, host, port);
-  const ssh = await clientFor(connection);
-  signal?.throwIfAborted();
+  const validated = validateSshOptions(options);
+  return connectValidatedSsh(validated, validated.signal);
+}
 
-  // What the caller's check said, so that the failure ssh2 reports for a
-  // refused key can be told from any other and carry the reason.
-  let refusal: Error | undefined;
-
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const failed = (error: Error): void => {
-      if (settled) return;
-      settled = true;
-      signal?.removeEventListener("abort", onAbort);
-      reject(error);
-    };
-    const onAbort = (): void => {
-      ssh.end();
-      failed(signal!.reason as Error);
-    };
-    const onAuthError = (error: Error): void => {
-      if (refusal !== undefined) {
-        failed(
-          new SshHostKeyError(
-            host,
-            port,
-            `the SSH host key of ${host}:${port} was not accepted, so no login was sent: ${refusal.message}`,
-            { cause: refusal },
-          ),
-        );
-        return;
-      }
-      // ssh2 reports a refused credential through `level`, which its types do
-      // not name; a wrong password is the one that leaves the client unable to
-      // authenticate rather than unable to reach the server.
-      const level = (error as { level?: unknown }).level;
-      failed(
-        level === "client-authentication"
-          ? new QueryAuthError(
-              login!.username,
-              `SSH authentication failed for ${login!.username}`,
-              { cause: error },
-            )
-          : error,
-      );
-    };
-    const openShell = (): void => {
-      ssh.shell(false, (error, channel) => {
-        if (error) {
-          ssh.end();
-          failed(error);
-          return;
-        }
-        ssh.off("error", onAuthError);
-        settled = true;
-        signal?.removeEventListener("abort", onAbort);
-        // `ssh2` reports a failure after the handshake on the connection, and the
-        // stream closes with it.
-        ssh.on("error", (failure) => channel.emit("error", failure));
-        channel.once("close", () => ssh.end());
-        resolve(
-          new StreamTransport(channel, () => ssh.end(), {
-            transport: "ssh",
-            address: `${login === undefined ? "" : `${login.username}@`}${host}:${port}`,
-          }),
-        );
-      });
-    };
-
-    signal?.addEventListener("abort", onAbort, { once: true });
-    if (connection !== undefined) {
-      // A client the caller handed over is one they say is connected, and one
-      // from their own factory is dialled on their terms: neither is connected
-      // here, and neither can be a wrong credential this module knows of.
-      openShell();
-      return;
-    }
-    ssh.once("error", onAuthError);
-    ssh.once("ready", openShell);
-    ssh.connect({
-      host,
-      port,
-      // Set exactly when `connection` is not, and this is the dial path.
-      username: login!.username,
-      // Left out for a guest, so ssh2 offers no password at all.
-      ...(login!.password === undefined ? {} : { password: login!.password }),
-      readyTimeout: 10_000,
-      hostVerifier: (blob) => {
-        const outcome = decide(verify, host, port, blob);
-        if (outcome !== undefined) refusal = outcome;
-        return outcome === undefined;
-      },
-    });
-  });
+/**
+ * Build a {@link QueryTransportDescriptor} for ServerQuery over SSH (port 10022
+ * by default).
+ *
+ * Validates host key policy and credentials synchronously at call time,
+ * supports server notifications (`supportsNotifications: true`), exposes the
+ * normalized bare peer host via `remoteHost`, normalizes refused `guest: true`
+ * logins into {@link GuestAccessError}, and nudges held TeamSpeak 6 replies
+ * with an empty line after 2 seconds.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
+ */
+export function sshQuery(options: SshOptions): QueryTransportDescriptor {
+  const validated = validateSshOptions(options);
+  return {
+    supportsNotifications: true,
+    remoteHost: normalizeRemoteHost(validated.host),
+    open: async (openOptions) => {
+      const signal = combineSignals(validated.signal, openOptions?.signal);
+      const transport = await connectValidatedSsh(validated, signal);
+      return new SshNudgeTransport(transport);
+    },
+  };
 }
 
 /**
  * Who logs in: the name and password given, or `guest` with none when
  * `guest: true` says so. Missing credentials are an error, never a guest.
  */
-function loginOf(options: SshChoice): { username: string; password: string | undefined } {
+function loginOf(options: SshChoice): {
+  username: string;
+  password: string | undefined;
+  guest: boolean;
+} {
   if (options.guest !== undefined) {
     if (options.guest !== true) {
       throw new TypeError("guest is `true` or left out: it is a decision, not a switch");
@@ -602,7 +750,7 @@ function loginOf(options: SshChoice): { username: string; password: string | und
         "username and password were given with guest; a guest logs in as `guest` with no password",
       );
     }
-    return { username: "guest", password: undefined };
+    return { username: "guest", password: undefined, guest: true };
   }
   const hint = "; to connect without a login, as a guest, set guest to true";
   const username = nonEmptyString(options.username, "username", hint);
@@ -615,88 +763,12 @@ function loginOf(options: SshChoice): { username: string; password: string | und
       '"guest" is the server\'s guest user, which takes no password; to connect as a guest, set guest to true',
     );
   }
-  return { username, password: nonEmptyString(options.password, "password", hint) };
+  return { username, password: nonEmptyString(options.password, "password", hint), guest: false };
 }
 
 function nonEmptyString(value: unknown, name: string, hint = ""): string {
-  if (typeof value !== "string" || value === "")
+  if (typeof value !== "string" || value === "") {
     throw new TypeError(`${name} is a non-empty string${hint}`);
+  }
   return value;
-}
-
-/**
- * The check the options chose, ready to run: the caller's own, one over the
- * `known_hosts` file read now, or the one that accepts anything.
- *
- * A file that cannot be read or parsed is a failure to verify, and ends the
- * connection as a refused key does.
- */
-async function verifierFor(
-  policy: HostKeyDecision,
-  host: string,
-  port: number,
-): Promise<SshHostKeyVerifier> {
-  if (policy.kind === "verifier") return policy.verify;
-  // `connection` never reaches a handshake of ours, so for it this is not asked.
-  if (policy.kind !== "knownHosts") return () => {};
-
-  let hosts: KnownHosts;
-  try {
-    hosts = KnownHosts.parse(await readFile(policy.path, "utf8"), policy.path);
-  } catch (error) {
-    throw new SshHostKeyError(
-      host,
-      port,
-      `the host key of ${host}:${port} cannot be checked: ${(error as Error).message}`,
-      { cause: error },
-    );
-  }
-  return (key) => hosts.verify(key);
-}
-
-/**
- * Run the check on the key ssh2 found, returning why it was refused, or
- * `undefined` for a key it accepted.
- *
- * Everything that is not a plain return counts as a refusal: a throw, naturally,
- * but also an answer. A check that returns `false` was written in ssh2's
- * convention and means no; one that returns `true` means yes in that
- * convention, and a promise means whatever it later settles to. None of those
- * is the contract, and acting on a guess at which was meant is how a refused key
- * gets through, so each fails closed and says what to write instead.
- */
-function decide(
-  verify: SshHostKeyVerifier,
-  host: string,
-  port: number,
-  blob: Uint8Array,
-): Error | undefined {
-  try {
-    const key = new Uint8Array(blob);
-    const answer: unknown = verify({
-      host,
-      port,
-      keyType: keyTypeOf(key),
-      key,
-      fingerprint: fingerprintOf(key),
-    });
-    if (answer === undefined) return undefined;
-    // A rejection nobody awaits would otherwise surface as an unhandled one.
-    if (typeof (answer as { then?: unknown }).then === "function") {
-      void Promise.resolve(answer).catch(() => {});
-    }
-    return new TypeError(
-      "the hostKey check returned a value; it has to return nothing to accept the key and throw to refuse it, and be synchronous",
-    );
-  } catch (error) {
-    return error instanceof Error ? error : new Error(String(error));
-  }
-}
-
-/** The client to talk over: the caller's, their factory's, or a fresh `ssh2`. */
-async function clientFor(connection: SshConnection | undefined): Promise<SshClient> {
-  if (typeof connection === "function") return connection();
-  if (connection !== undefined) return connection;
-  const { Client } = await loadSsh2();
-  return new Client();
 }

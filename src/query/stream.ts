@@ -1,6 +1,8 @@
 import { LineReader } from "./lines.js";
 import type { QueryTransport, QueryTransportStats } from "./transport.js";
 
+const utf8Encoder = new TextEncoder();
+
 /**
  * The part of a duplex byte stream a line transport uses. A `node:net` socket
  * is one; so is an SSH shell channel, or a test double.
@@ -38,7 +40,9 @@ const QUIT_WAIT_MS = 1_000;
 export class StreamTransport implements QueryTransport {
   /** A raw TCP connection and an SSH session both carry pushed notifications. */
   readonly supportsNotifications = true;
+  /** {@inheritDoc QueryTransport.onLine} */
   onLine: ((line: string) => void) | null = null;
+  /** {@inheritDoc QueryTransport.onClose} */
   onClose: ((error: Error | undefined) => void) | null = null;
 
   #stream: QueryStream;
@@ -76,19 +80,21 @@ export class StreamTransport implements QueryTransport {
     stream.on("close", () => this.#handleClose());
   }
 
+  /** Write one command line followed by `\n` to the underlying stream. */
   send(line: string): Promise<void> {
     if (this.#ended) return Promise.reject(new Error("the query connection is closed"));
     return new Promise((resolve, reject) => {
       this.#stream.write(`${line}\n`, (error) => {
         if (error) reject(error);
         else {
-          this.#bytesSent += Buffer.byteLength(line) + 1;
+          this.#bytesSent += utf8Encoder.encode(line).byteLength + 1;
           resolve();
         }
       });
     });
   }
 
+  /** Report transport identity, open time, and byte counters. */
   stats(): QueryTransportStats {
     return {
       connectedAt: this.#openedAt,
@@ -120,7 +126,7 @@ export class StreamTransport implements QueryTransport {
       () => false,
     );
     if (said) {
-      let timer: NodeJS.Timeout | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const patience = new Promise<void>((resolve) => {
         timer = setTimeout(resolve, QUIT_WAIT_MS);
       });

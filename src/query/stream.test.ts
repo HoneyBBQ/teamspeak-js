@@ -322,7 +322,7 @@ describe("connectTcp", () => {
     try {
       const { port } = server.address() as AddressInfo;
       const client = new QueryClient({
-        transport: { kind: "custom", open: () => connectTcp({ host: "127.0.0.1", port }) },
+        transport: { open: () => connectTcp({ host: "127.0.0.1", port }) },
       });
       await client.connect();
       expect(await client.exec("whoami")).toEqual([

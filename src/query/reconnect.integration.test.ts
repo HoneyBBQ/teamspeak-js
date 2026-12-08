@@ -12,6 +12,7 @@ import { createConnection, type Socket } from "node:net";
 import { describe, expect, it } from "vitest";
 import { ErrorCode, ServerError } from "@honeybbq/teamspeak";
 import { QueryClient } from "./client.js";
+import { tcpQuery } from "./tcp.js";
 
 const QUERY_KIND = process.env["TEAMSPEAK_QUERY_KIND"];
 const HOST = process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1";
@@ -30,8 +31,7 @@ describe.skipIf(QUERY_KIND !== "tcp")("reconnect — live", () => {
     let first: Socket | undefined;
     const attempts: string[] = [];
     const client = new QueryClient({
-      transport: {
-        kind: "tcp",
+      transport: tcpQuery({
         host: HOST,
         port: PORT,
         login: { name: NAME, password: PASSWORD },
@@ -50,7 +50,7 @@ describe.skipIf(QUERY_KIND !== "tcp")("reconnect — live", () => {
           };
           return socket;
         },
-      },
+      }),
       server: { id: 1 },
       reconnect: { backoff: { initialDelayMs: 200, maxDelayMs: 300, jitter: 0, maxAttempts: 6 } },
     });

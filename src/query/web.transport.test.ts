@@ -70,7 +70,7 @@ describe("WebQuery transport requests", () => {
       res.end(answer([{ version: "3.13.8" }]));
     });
     const client = new QueryClient({
-      transport: { kind: "custom", open: async () => new WebQueryTransport({ url, apiKey: "k" }) },
+      transport: { open: async () => new WebQueryTransport({ url, apiKey: "k" }) },
     });
     await client.connect();
     await expect(client.exec("hostinfo", { timeoutMs: 100 })).rejects.toBeInstanceOf(

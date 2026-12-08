@@ -61,7 +61,9 @@ import { Client } from "../client/client.js";
 import { generateIdentitySync } from "../client/crypto/identity.js";
 import { QueryClient } from "./client.js";
 import type { QueryClientOptions } from "./options.js";
-import { connectSsh } from "./ssh.js";
+import { connectSsh, sshQuery } from "./ssh.js";
+import { tcpQuery } from "./tcp.js";
+import { webQuery } from "./web.js";
 
 const ADDR = process.env["TEAMSPEAK_ADDR"];
 const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
@@ -79,24 +81,22 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 function adminOptions(): QueryClientOptions {
   if (QUERY_KIND === "web") {
     return {
-      transport: {
-        kind: "web",
+      transport: webQuery({
         url: process.env["TEAMSPEAK_QUERY_URL"] ?? "",
         apiKey: process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "",
-      },
+      }),
       server: { id: 1 },
     };
   }
   return {
-    transport: {
-      kind: "tcp",
+    transport: tcpQuery({
       host: process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1",
       port: Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011"),
       login: {
         name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
         password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
       },
-    },
+    }),
     server: { id: 1 },
     nickname: `ts-js-af-admin-${RUN}`,
   };
@@ -126,14 +126,13 @@ async function eventOptions(
     `[${SSH_HOST}]:${SSH_PORT} ${presented.keyType} ${Buffer.from(presented.key).toString("base64")}\n`,
   );
   return {
-    transport: {
-      kind: "ssh",
+    transport: sshQuery({
       host: SSH_HOST,
       port: SSH_PORT,
       username: process.env["TEAMSPEAK_QUERY_SSH_USER"] ?? "",
       password: process.env["TEAMSPEAK_QUERY_SSH_PASSWORD"] ?? "",
       knownHosts,
-    },
+    }),
     server: { id: 1 },
     nickname: `ts-js-af-ev-${RUN}`,
     events: categories,

@@ -13,6 +13,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { deleteQueryLogin, listQueryLogins } from "./credentials.js";
 import {
   ErrorCode,
   LogLevel,
@@ -24,7 +25,6 @@ import {
   deleteBan,
   deleteClientDatabase,
   deleteComplaint,
-  deleteQueryLogin,
   deleteTempPassword,
   editClient,
   editClientDatabase,
@@ -47,7 +47,6 @@ import {
   listClients,
   listComplaints,
   listMessages,
-  listQueryLogins,
   listTempPasswords,
   deleteMessage,
   iterateClientDatabase,

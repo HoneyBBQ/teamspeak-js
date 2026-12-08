@@ -1,9 +1,12 @@
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
-import { TeamspeakError } from "@honeybbq/teamspeak";
+import { ErrorCode, ServerError, TeamspeakError } from "@honeybbq/teamspeak";
 import { buildCommandOrdered, parseCommand, splitCommandRows } from "../core/internal.js";
+import { GuestAccessError } from "./errors.js";
 import { trimTrailingSlashes } from "./trim.js";
-import type { QueryTransport, QueryTransportStats } from "./transport.js";
+import type { QueryTransport, QueryTransportDescriptor, QueryTransportStats } from "./transport.js";
+// Wave 3: switch to "#web-fetch"
+import { defaultWebFetch } from "./node-web-fetch.js";
+
+const utf8Encoder = new TextEncoder();
 
 /**
  * A WebQuery request that failed with an HTTP status and no TeamSpeak error in
@@ -85,12 +88,12 @@ export type WebQueryOptions = WebCredentials & {
    */
   readonly serverID?: number | bigint | undefined;
   /**
-   * The `fetch` to use. By default a small one over `node:http` for an `http:`
-   * URL and `node:https` for an `https:` one: the global `fetch` refuses port
-   * 10080, WebQuery's own default, as a port the Fetch standard blocks.
+   * The `fetch` to use. On Node.js, defaults to a requester over `node:http` or
+   * `node:https` (since global `fetch` blocks port 10080 as a Fetch bad port);
+   * on non-Node runtimes, defaults to `globalThis.fetch`.
    *
-   * Over HTTPS the default verifies the server's certificate against the
-   * trust store Node uses, and never skips that. A server whose certificate
+   * Over HTTPS on Node.js the default verifies the server's certificate against
+   * the trust store Node uses, and never skips that. A server whose certificate
    * comes from a private CA, or is self-signed, is trusted one of two ways:
    * start Node with `NODE_EXTRA_CA_CERTS=ca.pem`, or pass a `fetch` that
    * trusts the CA, such as one over `node:https` with an `https.Agent` whose
@@ -108,6 +111,49 @@ interface WebAnswer {
     readonly extra_message?: unknown;
     readonly failed_permission?: unknown;
   };
+}
+
+function validateWebOptions(options: WebQueryOptions): WebQueryOptions {
+  if (typeof options !== "object" || options === null) {
+    throw new TypeError("options is an object");
+  }
+  const raw = options as unknown as Record<string, unknown>;
+  const url = raw["url"];
+  if (typeof url !== "string" || url === "") {
+    throw new TypeError("url is a non-empty string");
+  }
+  const fetchFn = raw["fetch"];
+  if (fetchFn !== undefined && typeof fetchFn !== "function") {
+    throw new TypeError("fetch is a function");
+  }
+  const guest = raw["guest"];
+  if (guest !== undefined && guest !== true) {
+    throw new TypeError("guest is `true` or left out: it is a decision, not a switch");
+  }
+  const apiKey = raw["apiKey"];
+  if (guest === true) {
+    if (apiKey !== undefined) {
+      throw new TypeError("apiKey and guest were given together; a guest sends no api key");
+    }
+  } else if (typeof apiKey !== "string" || apiKey === "") {
+    throw new TypeError(
+      "apiKey is a non-empty string; to connect without one, as a guest, set guest to true",
+    );
+  }
+  if (fetchFn === undefined) {
+    const { protocol } = new URL(url);
+    if (protocol !== "http:" && protocol !== "https:") {
+      throw new TypeError(
+        `WebQuery is reached over http: or https:, not ${protocol}; pass a fetch to use another scheme`,
+      );
+    }
+  }
+  const base = {
+    url,
+    serverID: options.serverID,
+    fetch: fetchFn as typeof fetch | undefined,
+  };
+  return guest === true ? { ...base, guest: true } : { ...base, apiKey: apiKey as string };
 }
 
 /**
@@ -130,7 +176,9 @@ interface WebAnswer {
 export class WebQueryTransport implements QueryTransport {
   /** WebQuery has no session for the server to push a notification to. */
   readonly supportsNotifications = false;
+  /** {@inheritDoc QueryTransport.onLine} */
   onLine: ((line: string) => void) | null = null;
+  /** {@inheritDoc QueryTransport.onClose} */
   onClose: ((error: Error | undefined) => void) | null = null;
 
   #base: string;
@@ -144,29 +192,17 @@ export class WebQueryTransport implements QueryTransport {
   #bytesReceived = 0;
 
   constructor(options: WebQueryOptions) {
-    this.#base = trimTrailingSlashes(options.url);
-    if (options.guest === true) {
-      if (options.apiKey !== undefined) {
-        throw new TypeError("apiKey and guest were given together; a guest sends no api key");
-      }
-    } else if (typeof options.apiKey !== "string" || options.apiKey === "") {
-      throw new TypeError(
-        "apiKey is a non-empty string; to connect without one, as a guest, set guest to true",
-      );
-    }
-    this.#apiKey = options.apiKey;
-    this.#prefix = options.serverID === undefined ? "" : `/${options.serverID}`;
-    if (options.fetch === undefined) {
-      const { protocol } = new URL(options.url);
-      if (protocol !== "http:" && protocol !== "https:") {
-        throw new TypeError(
-          `WebQuery is reached over http: or https:, not ${protocol}; pass a fetch to use another scheme`,
-        );
-      }
-    }
-    this.#fetch = options.fetch ?? nodeFetch;
+    const validated = validateWebOptions(options);
+    this.#base = trimTrailingSlashes(validated.url);
+    this.#apiKey = validated.guest === true ? undefined : validated.apiKey;
+    this.#prefix = validated.serverID === undefined ? "" : `/${validated.serverID}`;
+    this.#fetch = validated.fetch ?? defaultWebFetch;
   }
 
+  /**
+   * Post one ServerQuery command over HTTP and deliver the server's answer rows
+   * and trailing `error` line through {@link WebQueryTransport.onLine}.
+   */
   async send(line: string, options?: { readonly signal?: AbortSignal }): Promise<void> {
     if (this.#closed) throw new Error("the query connection is closed");
     const rows = splitCommandRows(line)
@@ -203,7 +239,7 @@ export class WebQueryTransport implements QueryTransport {
         redirect: "manual",
         signal: abort.signal,
       });
-      this.#bytesSent += Buffer.byteLength(body);
+      this.#bytesSent += utf8Encoder.encode(body).byteLength;
 
       let text: string | undefined;
       try {
@@ -213,7 +249,7 @@ export class WebQueryTransport implements QueryTransport {
         if (abort.signal.aborted) throw error;
       }
       if (text !== undefined) {
-        this.#bytesReceived += Buffer.byteLength(text);
+        this.#bytesReceived += utf8Encoder.encode(text).byteLength;
         try {
           answer = JSON.parse(text) as WebAnswer;
         } catch {
@@ -231,13 +267,24 @@ export class WebQueryTransport implements QueryTransport {
     const code = answer?.status?.code;
     if (typeof code !== "number") throw new WebQueryHttpError(response.status, response.statusText);
 
+    const message = answer?.status?.message;
+    const extra = answer?.status?.extra_message;
+    const failed = answer?.status?.failed_permission;
+    // A guest request refused with 5124 (`APIKeyMissing`) means the server
+    // does not offer guest access (TeamSpeak 3 has none, and TeamSpeak 6 can
+    // disable it).
+    if (this.#apiKey === undefined && code === ErrorCode.APIKeyMissing) {
+      const serverError = new ServerError(code, typeof message === "string" ? message : "", {
+        extraMessage: typeof extra === "string" && extra !== "" ? extra : undefined,
+        failedPermission: typeof failed === "string" && failed !== "" ? failed : undefined,
+      });
+      throw new GuestAccessError(serverError, code);
+    }
+
     const rowsBody = answer?.body;
     for (const row of Array.isArray(rowsBody) ? rowsBody : []) {
       if (typeof row === "object" && row !== null) this.onLine?.(rowLine(row));
     }
-    const message = answer?.status?.message;
-    const extra = answer?.status?.extra_message;
-    const failed = answer?.status?.failed_permission;
     const tail = {
       ...(typeof extra === "string" && extra !== "" ? { extra_msg: extra } : {}),
       // WebQuery names the permission; a raw ServerQuery line carries an id.
@@ -252,6 +299,7 @@ export class WebQueryTransport implements QueryTransport {
     );
   }
 
+  /** Report WebQuery transport identity, sanitized URL, open time, and byte counters. */
   stats(): QueryTransportStats {
     // The base URL as given, without a user or password a caller put in it.
     const url = new URL(this.#base);
@@ -266,12 +314,14 @@ export class WebQueryTransport implements QueryTransport {
     };
   }
 
+  /** Abort all in-flight HTTP requests and mark this transport closed. */
   close(): Promise<void> {
     if (this.#closed) return Promise.resolve();
     this.#closed = true;
     // Nothing is waiting for these any more, and none may deliver a line.
-    for (const request of this.#inFlight)
+    for (const request of this.#inFlight) {
       request.abort(new Error("the query connection is closed"));
+    }
     this.onClose?.(undefined);
     return Promise.resolve();
   }
@@ -293,6 +343,30 @@ export class WebQueryTransport implements QueryTransport {
     }
     this.onLine?.("error id=0 msg=ok");
   }
+}
+
+/**
+ * Build a {@link QueryTransportDescriptor} for WebQuery, the HTTP interface of
+ * TeamSpeak 3 (3.12 and later) and TeamSpeak 6.
+ *
+ * Declares `supportsNotifications: false` (so {@link QueryClient} refuses
+ * `events` synchronously at construction) and `remoteHost: undefined` (WebQuery
+ * may sit behind a reverse proxy and cannot supply a reliable peer host for
+ * classic TCP file transfers).
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
+ * change in a minor release.
+ */
+export function webQuery(options: WebQueryOptions): QueryTransportDescriptor {
+  const validated = validateWebOptions(options);
+  return {
+    supportsNotifications: false,
+    remoteHost: undefined,
+    open: async (openOptions) => {
+      openOptions?.signal?.throwIfAborted();
+      return new WebQueryTransport(validated);
+    },
+  };
 }
 
 /** Why an aborted request ended: the signal's own reason, as an error. */
@@ -321,36 +395,3 @@ function rowLine(row: object): string {
   // buildCommandOrdered writes a name first; a row has none.
   return buildCommandOrdered("", fields).slice(1);
 }
-
-/**
- * The part of `fetch` this transport uses, over `node:http` or `node:https`
- * by the URL's scheme: a POST with a string body, answered with a `Response`.
- * An HTTPS certificate is verified the way Node does by default.
- */
-const nodeFetch = ((url: string, init: RequestInit) =>
-  new Promise<Response>((resolve, reject) => {
-    const request = new URL(url).protocol === "https:" ? httpsRequest : httpRequest;
-    const req = request(
-      url,
-      {
-        method: init.method,
-        headers: init.headers as Record<string, string>,
-        ...(init.signal ? { signal: init.signal } : {}),
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("error", reject);
-        res.on("end", () =>
-          resolve(
-            new Response(Buffer.concat(chunks), {
-              status: res.statusCode ?? 0,
-              statusText: res.statusMessage ?? "",
-            }),
-          ),
-        );
-      },
-    );
-    req.on("error", reject);
-    req.end(init.body as string);
-  })) as unknown as typeof fetch;

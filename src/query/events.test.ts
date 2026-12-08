@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "./index.js";
-import type { QueryClientOptions, QueryTransport, QueryTransportOptions } from "./index.js";
+import type { QueryClientOptions, QueryTransport, QueryTransportDescriptor } from "./index.js";
 import type {
   ClientEnterEvent,
   ClientLeaveEvent,
@@ -61,7 +61,7 @@ function clientOn(
   transport: FakeTransport,
   options: Partial<QueryClientOptions> = {},
 ): QueryClient {
-  const custom: QueryTransportOptions = { kind: "custom", open: async () => transport };
+  const custom: QueryTransportDescriptor = { open: async () => transport };
   return new QueryClient({ server: { id: 1 }, ...options, transport: custom });
 }
 
@@ -702,7 +702,7 @@ describe("QueryClient: what it knows of the server it is on", () => {
       return t;
     };
     const client = new QueryClient({
-      transport: { kind: "custom", open },
+      transport: { open },
       events: { categories: ["server"] },
       server: { id: 1 },
       reconnect: { backoff: { initialDelayMs: 1, maxDelayMs: 1, jitter: 0 } },

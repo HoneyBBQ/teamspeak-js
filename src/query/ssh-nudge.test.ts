@@ -1,7 +1,7 @@
 import { Duplex } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient } from "./index.js";
-import type { QueryTransportOptions, SshChannel, SshClient } from "./index.js";
+import { QueryClient, connectSsh, sshQuery, tcpQuery } from "./index.js";
+import type { QueryTransportDescriptor, SshChannel, SshClient } from "./index.js";
 import { CommandTimeoutError } from "@honeybbq/teamspeak";
 
 type Channel = Duplex & SshChannel & { feed(text: string): void; writes: string[] };
@@ -46,7 +46,10 @@ const OK = "error id=0 msg=ok\n\r";
 const BANNER = "TS3\n\rWelcome.\n\r";
 
 /** Real timers until the handshake commands are done, then fake ones. */
-async function connected(transport: QueryTransportOptions, channel: Channel): Promise<QueryClient> {
+async function connected(
+  transport: QueryTransportDescriptor,
+  channel: Channel,
+): Promise<QueryClient> {
   const client = new QueryClient({ transport });
   const connecting = client.connect();
   const sent = async (n: number): Promise<void> => {
@@ -74,7 +77,7 @@ describe("the SSH nudge for a held reply", () => {
 
   beforeEach(async () => {
     channel = channelOf();
-    client = await connected({ kind: "ssh", host: "h", connection: sshOver(channel) }, channel);
+    client = await connected(sshQuery({ host: "h", connection: sshOver(channel) }), channel);
     vi.useFakeTimers();
   });
   afterEach(async () => {
@@ -177,15 +180,14 @@ describe("the SSH nudge for a held reply", () => {
     await second;
   });
 
-  it("does not nudge a custom transport", async () => {
+  it("does not nudge a custom transport or raw TCP transport", async () => {
     await client.disconnect();
     const plain = channelOf();
     const ssh = sshOver(plain);
     vi.useRealTimers();
     const other = await connected(
       {
-        kind: "custom",
-        open: async () => (await import("./ssh.js")).connectSsh({ host: "h", connection: ssh }),
+        open: () => connectSsh({ host: "h", connection: ssh }),
       },
       plain,
     );
@@ -198,5 +200,39 @@ describe("the SSH nudge for a held reply", () => {
     await vi.advanceTimersByTimeAsync(30);
     await done;
     await other.disconnect();
+
+    const tcpChannel = channelOf();
+    vi.useRealTimers();
+    const tcpClient = await connected(
+      tcpQuery({ host: "h", connect: () => tcpChannel }),
+      tcpChannel,
+    );
+    vi.useFakeTimers();
+    const tcpDone = tcpClient.exec("version", { timeoutMs: 60_000 });
+    await flush();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(nudges(tcpChannel)).toBe(0);
+    tcpChannel.feed(OK);
+    await vi.advanceTimersByTimeAsync(30);
+    await tcpDone;
+    await tcpClient.disconnect();
+  });
+
+  it("nudges directly inside the sshQuery transport adapter without QueryClient", async () => {
+    await client.disconnect();
+    const directChannel = channelOf();
+    const transport = await sshQuery({ host: "h", connection: sshOver(directChannel) }).open();
+    const abort = new AbortController();
+    await transport.send("version", { signal: abort.signal });
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(nudges(directChannel)).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(nudges(directChannel)).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(nudges(directChannel)).toBe(2);
+    abort.abort();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(nudges(directChannel)).toBe(2);
+    await transport.close();
   });
 });

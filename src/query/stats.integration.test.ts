@@ -20,7 +20,9 @@ import {
 } from "@honeybbq/teamspeak";
 import { QueryClient } from "./client.js";
 import type { QueryClientOptions } from "./options.js";
-import { connectSsh } from "./ssh.js";
+import { connectSsh, sshQuery } from "./ssh.js";
+import { tcpQuery } from "./tcp.js";
+import { webQuery } from "./web.js";
 
 const FAMILY = process.env["TEAMSPEAK_QUERY_FAMILY"] ?? "";
 const QUERY_KIND = process.env["TEAMSPEAK_QUERY_KIND"];
@@ -46,21 +48,20 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 async function optionsFor(kind: Kind): Promise<QueryClientOptions> {
   if (kind === "tcp") {
     return {
-      transport: {
-        kind: "tcp",
+      transport: tcpQuery({
         host: QUERY_HOST,
         port: QUERY_PORT,
         login: {
           name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
           password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
         },
-      },
+      }),
       server: { id: 1 },
     };
   }
   if (kind === "web") {
     return {
-      transport: { kind: "web", url: QUERY_URL, apiKey: QUERY_API_KEY },
+      transport: webQuery({ url: QUERY_URL, apiKey: QUERY_API_KEY }),
       server: { id: 1 },
     };
   }
@@ -82,14 +83,13 @@ async function optionsFor(kind: Kind): Promise<QueryClientOptions> {
     `[${SSH_HOST}]:${SSH_PORT} ${presented.keyType} ${Buffer.from(presented.key).toString("base64")}\n`,
   );
   return {
-    transport: {
-      kind: "ssh",
+    transport: sshQuery({
       host: SSH_HOST,
       port: SSH_PORT,
       username: SSH_USER,
       password: SSH_PASSWORD,
       knownHosts,
-    },
+    }),
     server: { id: 1 },
   };
 }

@@ -25,8 +25,10 @@ import { Client } from "../../client/client.js";
 import { generateIdentitySync } from "../../client/crypto/identity.js";
 import { QueryClient } from "../client.js";
 import type { QueryClientOptions, QueryEventCategory } from "../options.js";
-import { connectSsh } from "../ssh.js";
+import { connectSsh, sshQuery } from "../ssh.js";
 import type { SshHostKey } from "../ssh.js";
+import { tcpQuery } from "../tcp.js";
+import { webQuery } from "../web.js";
 
 export const VOICE_ADDR: string | undefined = process.env["TEAMSPEAK_ADDR"];
 export const DEFAULT_CHANNEL: string = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
@@ -122,31 +124,29 @@ export function optionsFor(
   switch (kind) {
     case "tcp":
       return {
-        transport: {
-          kind: "tcp",
+        transport: tcpQuery({
           host: QUERY_HOST,
           port: QUERY_PORT,
           login: { name: LOGIN_NAME, password: LOGIN_PASSWORD },
-        },
+        }),
         server: { id: 1 },
         nickname,
         events: EVENTS,
       };
     case "web":
       return {
-        transport: { kind: "web", url: QUERY_URL, apiKey: QUERY_API_KEY },
+        transport: webQuery({ url: QUERY_URL, apiKey: QUERY_API_KEY }),
         server: { id: 1 },
       };
     case "ssh":
       return {
-        transport: {
-          kind: "ssh",
+        transport: sshQuery({
           host: SSH_HOST,
           port: SSH_PORT,
           username: SSH_USER,
           password: SSH_PASSWORD,
           knownHosts,
-        },
+        }),
         server: { id: 1 },
         nickname,
         events: EVENTS,

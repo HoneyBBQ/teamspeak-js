@@ -28,6 +28,7 @@ import {
 } from "@honeybbq/teamspeak";
 import { QueryClient } from "./client.js";
 import { fetchTrusting } from "./testing/trusting-fetch.js";
+import { webQuery } from "./web.js";
 
 const URL_ = process.env["TEAMSPEAK_QUERY_HTTPS_URL"] ?? "";
 const CA_FILE = process.env["TEAMSPEAK_QUERY_HTTPS_CA"] ?? "";
@@ -38,7 +39,7 @@ const SKIP = URL_ === "" || CA_FILE === "" || API_KEY === "";
 /** A client that trusts the run's CA through a `fetch`, the public way to trust a private CA. */
 function trusting(apiKey: string = API_KEY): QueryClient {
   return new QueryClient({
-    transport: { kind: "web", url: URL_, apiKey, fetch: fetchTrusting(readFileSync(CA_FILE)) },
+    transport: webQuery({ url: URL_, apiKey, fetch: fetchTrusting(readFileSync(CA_FILE)) }),
     server: { id: 1 },
   });
 }
@@ -85,7 +86,7 @@ describe.skipIf(SKIP)("Integration — WebQuery over HTTPS", () => {
     // hold the run's CA; the connection must fail and never fall back to
     // skipping the check.
     const client = new QueryClient({
-      transport: { kind: "web", url: URL_, apiKey: API_KEY },
+      transport: webQuery({ url: URL_, apiKey: API_KEY }),
       server: { id: 1 },
     });
     const failure = await client.connect({ signal: AbortSignal.timeout(15_000) }).then(
@@ -100,7 +101,7 @@ describe.skipIf(SKIP)("Integration — WebQuery over HTTPS", () => {
   it("refuses it when the CA given is not the one that signed it", async () => {
     const other = readFileSync(new URL("../../test/fixtures/tls/ca.pem", import.meta.url));
     const client = new QueryClient({
-      transport: { kind: "web", url: URL_, apiKey: API_KEY, fetch: fetchTrusting(other) },
+      transport: webQuery({ url: URL_, apiKey: API_KEY, fetch: fetchTrusting(other) }),
       server: { id: 1 },
     });
     await expect(client.connect({ signal: AbortSignal.timeout(15_000) })).rejects.toThrow();

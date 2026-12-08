@@ -1,5 +1,10 @@
 import { AlreadyConnectedError, ErrorCode, ServerError } from "@honeybbq/teamspeak";
-import { MissingDependencyError, QueryAuthError, SshHostKeyError } from "./errors.js";
+import {
+  GuestAccessError,
+  MissingDependencyError,
+  QueryAuthError,
+  SshHostKeyError,
+} from "./errors.js";
 
 /**
  * Server errors where retrying cannot help.
@@ -50,15 +55,15 @@ const CONNECT_COMMANDS: ReadonlySet<string> = new Set(["login", "use"]);
 const TRANSIENT_SERVER_ERRORS: ReadonlySet<number> = new Set([ErrorCode.ClientIsFlooding]);
 
 /**
- * Whether a failed connection attempt is worth another one.
+ * Whether a failed ServerQuery connection attempt is worth another one.
  *
- * The voice client's `defaultShouldRetry` answers the same question for a
+ * The voice client's `defaultClientShouldRetry` answers the same question for a
  * dropped voice session, where the failure to retry is a kick or a bad
  * password. ServerQuery has neither a session to be kicked from nor a
  * handshake to fail, so the rule is about the commands `connect()` runs: a
  * refused `login` or `use` is not retried, nor is an ssh account the server
- * will not authenticate, nor a host key that was not accepted, nor a missing
- * `ssh2`. Everything else — a refused
+ * will not authenticate, nor a server with no guest access, nor a host key that
+ * was not accepted, nor a missing `ssh2`. Everything else — a refused
  * TCP connection, a dropped one, an HTTP failure, a server that stopped
  * answering — is.
  *
@@ -67,14 +72,15 @@ const TRANSIENT_SERVER_ERRORS: ReadonlySet<number> = new Set([ErrorCode.ClientIs
  * @experimental Part of the `@honeybbq/teamspeak/query` entry, which may
  * change in a minor release.
  */
-export function defaultShouldRetry(error: Error): boolean {
+export function defaultQueryShouldRetry(error: Error): boolean {
   // A refused `login` or `use`, whatever its code; see `noteConnectFailure`.
   if (connectRefusals.has(error)) return false;
   // The client is connected, or connecting, already: nothing is left to retry.
   if (error instanceof AlreadyConnectedError) return false;
-  // An account the server refused, or a transport that is on the wrong side
-  // of a firewall: both stay refused.
+  // An account the server refused, or a server that offers no guest access:
+  // both stay refused.
   if (error instanceof QueryAuthError) return false;
+  if (error instanceof GuestAccessError) return false;
   // A key that was refused stays refused: the file or the caller's check says
   // the same thing next time, and a changed key is not one to keep knocking on.
   if (error instanceof SshHostKeyError) return false;
@@ -93,7 +99,7 @@ export function defaultShouldRetry(error: Error): boolean {
  * commands whose failure is a fact about the account or the target rather than
  * about the connection.
  *
- * `defaultShouldRetry` cannot see which command failed, and does not need to:
+ * `defaultQueryShouldRetry` cannot see which command failed, and does not need to:
  * it is called with the error alone, as `ReconnectOptions` documents, and
  * covers the errors a wrong password arrives as. This covers the rest — a
  * `use` refused with a code that is not in the list above, such as 1542 for a

@@ -6,7 +6,7 @@ import { rootCertificates } from "node:tls";
 import { afterEach, describe, expect, it } from "vitest";
 import { QueryClient } from "./client.js";
 import { fetchTrusting } from "./testing/trusting-fetch.js";
-import { WebQueryTransport } from "./web.js";
+import { WebQueryTransport, webQuery } from "./web.js";
 
 // Test-only material: see test/fixtures/tls/README.md.
 const dir = new URL("../../test/fixtures/tls/", import.meta.url);
@@ -45,7 +45,7 @@ describe("WebQuery over HTTPS", () => {
   it("answers over HTTPS through a fetch that trusts the CA", async () => {
     const url = await listen();
     const client = new QueryClient({
-      transport: { kind: "web", url, apiKey: "k", fetch: fetchTrusting(ca) },
+      transport: webQuery({ url, apiKey: "k", fetch: fetchTrusting(ca) }),
     });
     await client.connect();
     expect(client.serverFamily).toBe("ts3");
@@ -56,7 +56,7 @@ describe("WebQuery over HTTPS", () => {
     const before = globalAgent.options.ca;
     globalAgent.options.ca = [...rootCertificates, ca.toString()];
     try {
-      const client = new QueryClient({ transport: { kind: "web", url, apiKey: "k" } });
+      const client = new QueryClient({ transport: webQuery({ url, apiKey: "k" }) });
       await client.connect();
       expect(client.serverFamily).toBe("ts3");
     } finally {
@@ -66,7 +66,7 @@ describe("WebQuery over HTTPS", () => {
 
   it("refuses a certificate the default fetch does not trust, and fails closed", async () => {
     const url = await listen();
-    const client = new QueryClient({ transport: { kind: "web", url, apiKey: "k" } });
+    const client = new QueryClient({ transport: webQuery({ url, apiKey: "k" }) });
     const failure = await client.connect().then(
       () => undefined,
       (error: unknown) => error as Error,
@@ -80,7 +80,7 @@ describe("WebQuery over HTTPS", () => {
     const url = await listen();
     const other = Buffer.from(cert); // the leaf alone is not the issuer
     const client = new QueryClient({
-      transport: { kind: "web", url, apiKey: "k", fetch: fetchTrusting(other) },
+      transport: webQuery({ url, apiKey: "k", fetch: fetchTrusting(other) }),
     });
     await expect(client.connect()).rejects.toThrow();
   });

@@ -7,7 +7,7 @@ import { Server } from "ssh2";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { QueryClient } from "./client.js";
 import { GuestAccessError, QueryAuthError, SshHostKeyError } from "./errors.js";
-import { connectSsh } from "./ssh.js";
+import { connectSsh, sshQuery } from "./ssh.js";
 import { newSshKeyPair } from "./testing/ssh-keys.js";
 import type { SshConnectOptions, SshHostKey, SshHostKeyPolicy } from "./ssh.js";
 
@@ -215,13 +215,12 @@ describe("connectSsh over a real handshake", () => {
 
   it("reports a refused guest login as a server with no guest access, keeping the login failure", async () => {
     const client = new QueryClient({
-      transport: {
-        kind: "ssh",
+      transport: sshQuery({
         host: "127.0.0.1",
         port,
         guest: true,
         insecureIgnoreHostKey: true,
-      },
+      }),
     });
     const failure = await client.connect().then(
       () => undefined,

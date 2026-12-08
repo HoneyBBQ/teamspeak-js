@@ -4,9 +4,8 @@ import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "./client.js";
 import { SshHostKeyError } from "./errors.js";
-import type { QueryTransportOptions } from "./options.js";
-import { defaultShouldRetry } from "./reconnect.js";
-import { connectSsh } from "./ssh.js";
+import { defaultQueryShouldRetry } from "./reconnect.js";
+import { connectSsh, sshQuery } from "./ssh.js";
 import type {
   SshClient,
   SshConnectOptions,
@@ -144,11 +143,6 @@ function dialOptions(
  */
 function unchecked(options: Record<string, unknown>): SshOptions {
   return options as unknown as SshOptions;
-}
-
-/** The same, for the options a `QueryClient` is built with. */
-function uncheckedTransport(options: Record<string, unknown>): QueryTransportOptions {
-  return options as unknown as QueryTransportOptions;
 }
 
 /** Start a connection and wait until ssh2 has been told to connect; its result is read later. */
@@ -454,13 +448,12 @@ describe("closing the transport", () => {
   /** A whole `QueryClient` over the fake client, connected and ready to be left. */
   async function connected() {
     const client = new QueryClient({
-      transport: {
-        kind: "ssh",
+      transport: sshQuery({
         host: "ts.example.com",
         username: "serveradmin",
         password: PASSWORD,
         hostKey: () => {},
-      },
+      }),
     });
     const connecting = client.connect();
     await vi.waitFor(() => expect(fake.FakeClient.instances.at(-1)?.config).toBeDefined());
@@ -621,42 +614,45 @@ describe("a connection the caller supplies", () => {
   });
 });
 
-describe("QueryClient", () => {
-  const dialing = { kind: "ssh" as const, host: "h", username: "u", password: PASSWORD };
-  /** The same, for a caller the types do not reach: `new QueryClient` is where the runtime check runs. */
-  const transport = uncheckedTransport({
-    kind: "ssh",
+describe("QueryClient with sshQuery", () => {
+  const dialing = { host: "h", username: "u", password: PASSWORD };
+  /** The same, for a caller the types do not reach: `sshQuery` checks it at call time. */
+  const raw = unchecked({
     host: "h",
     username: "u",
     password: PASSWORD,
   });
 
-  it("takes the transport of a caller the types do not reach, and checks it at construction", () => {
+  it("takes the options of a caller the types do not reach, and checks them at construction", () => {
     // The type would refuse this; a JavaScript caller has no type to refuse it.
-    expect(() => new QueryClient({ transport })).toThrow("hostKey");
+    expect(() => new QueryClient({ transport: sshQuery(raw) })).toThrow("hostKey");
   });
 
   it("refuses to be built with no decision, naming all three options", () => {
-    expect(() => new QueryClient({ transport })).toThrow("hostKey");
-    expect(() => new QueryClient({ transport })).toThrow("knownHosts");
-    expect(() => new QueryClient({ transport })).toThrow("insecureIgnoreHostKey");
-    expect(() => new QueryClient({ transport })).not.toThrow(TypeError);
+    expect(() => new QueryClient({ transport: sshQuery(raw) })).toThrow("hostKey");
+    expect(() => new QueryClient({ transport: sshQuery(raw) })).toThrow("knownHosts");
+    expect(() => new QueryClient({ transport: sshQuery(raw) })).toThrow("insecureIgnoreHostKey");
+    expect(() => new QueryClient({ transport: sshQuery(raw) })).not.toThrow(TypeError);
   });
 
   it("refuses two of them with a TypeError", () => {
     expect(
       () =>
         new QueryClient({
-          transport: uncheckedTransport({ ...dialing, hostKey: () => {}, knownHosts: "/k" }),
+          transport: sshQuery(unchecked({ ...dialing, hostKey: () => {}, knownHosts: "/k" })),
         }),
     ).toThrow(TypeError);
   });
 
   it("builds with exactly one", () => {
-    expect(() => new QueryClient({ transport: { ...dialing, hostKey: () => {} } })).not.toThrow();
-    expect(() => new QueryClient({ transport: { ...dialing, knownHosts: "/k" } })).not.toThrow();
     expect(
-      () => new QueryClient({ transport: { ...dialing, insecureIgnoreHostKey: true } }),
+      () => new QueryClient({ transport: sshQuery({ ...dialing, hostKey: () => {} }) }),
+    ).not.toThrow();
+    expect(
+      () => new QueryClient({ transport: sshQuery({ ...dialing, knownHosts: "/k" }) }),
+    ).not.toThrow();
+    expect(
+      () => new QueryClient({ transport: sshQuery({ ...dialing, insecureIgnoreHostKey: true }) }),
     ).not.toThrow();
   });
 
@@ -665,19 +661,19 @@ describe("QueryClient", () => {
       () =>
         new QueryClient({
           // A supplied connection carries no login: it is authenticated already.
-          transport: { kind: "ssh", host: "h", connection: () => Promise.reject(new Error("x")) },
+          transport: sshQuery({ host: "h", connection: () => Promise.reject(new Error("x")) }),
         }),
     ).not.toThrow();
   });
 
   it("hands the choice on to the connection it makes, and ends in a refusal when the key is refused", async () => {
     const client = new QueryClient({
-      transport: {
+      transport: sshQuery({
         ...dialing,
         hostKey: () => {
           throw new Error("unexpected key");
         },
-      },
+      }),
     });
     const connecting = client.connect().then(
       () => undefined,
@@ -693,13 +689,13 @@ describe("QueryClient", () => {
 
     const error = await connecting;
     expect(error).toBeInstanceOf(SshHostKeyError);
-    expect(defaultShouldRetry(error as Error)).toBe(false);
+    expect(defaultQueryShouldRetry(error as Error)).toBe(false);
     expect(client.status).toBe("disconnected");
   });
 });
 
-describe("defaultShouldRetry", () => {
+describe("defaultQueryShouldRetry", () => {
   it("does not retry a host key that was refused: it stays refused", () => {
-    expect(defaultShouldRetry(new SshHostKeyError("h", 22, "no"))).toBe(false);
+    expect(defaultQueryShouldRetry(new SshHostKeyError("h", 22, "no"))).toBe(false);
   });
 });

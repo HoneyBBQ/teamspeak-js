@@ -49,13 +49,11 @@ import {
   type ChannelGroupID,
   type CommandExecutor,
   type ServerGroupID,
-  addQueryLogin,
   createChannel,
   createServerSnapshot,
   deleteAPIKey,
   deleteBan,
   deleteCustomProperty,
-  deleteQueryLogin,
   findBans,
   findClients,
   findCustomProperty,
@@ -74,7 +72,6 @@ import {
   listChannels,
   listClientDatabase,
   listCustomProperties,
-  listQueryLogins,
   listServers,
   moveChannel,
   moveClient,
@@ -94,10 +91,13 @@ import {
 import { Client } from "../client/client.js";
 import { generateIdentitySync } from "../client/crypto/identity.js";
 import { QueryClient } from "./client.js";
+import { addQueryLogin, deleteQueryLogin, listQueryLogins } from "./credentials.js";
 import { GuestAccessError, QueryAuthError, SshHostKeyError } from "./errors.js";
 import type { QueryClientOptions } from "./options.js";
-import { connectSsh } from "./ssh.js";
+import { connectSsh, sshQuery } from "./ssh.js";
 import type { SshHostKey } from "./ssh.js";
+import { tcpQuery } from "./tcp.js";
+import { webQuery } from "./web.js";
 import { newSshKeyPair } from "./testing/ssh-keys.js";
 import type {
   ClientEnterEvent,
@@ -199,31 +199,29 @@ function optionsFor(kind: Kind): QueryClientOptions {
   switch (kind) {
     case "tcp":
       return {
-        transport: {
-          kind: "tcp",
+        transport: tcpQuery({
           host: QUERY_HOST,
           port: QUERY_PORT,
           login: { name: LOGIN_NAME, password: LOGIN_PASSWORD },
-        },
+        }),
         server: { id: 1 },
         nickname: "ts-js-query",
         events: EVENTS,
       };
     case "web":
       return {
-        transport: { kind: "web", url: QUERY_URL, apiKey: QUERY_API_KEY },
+        transport: webQuery({ url: QUERY_URL, apiKey: QUERY_API_KEY }),
         server: { id: 1 },
       };
     case "ssh":
       return {
-        transport: {
-          kind: "ssh",
+        transport: sshQuery({
           host: SSH_HOST,
           port: SSH_PORT,
           username: SSH_USER,
           password: SSH_PASSWORD,
           knownHosts: sshKnownHosts,
-        },
+        }),
         server: { id: 1 },
         nickname: "ts-js-query",
         events: EVENTS,
@@ -622,14 +620,13 @@ describe.skipIf(SKIP)("Integration — ServerQuery client", () => {
         `[${SSH_HOST}]:${SSH_PORT} ${keyType} ${encoded}\n`,
       );
       const client = new QueryClient({
-        transport: {
-          kind: "ssh",
+        transport: sshQuery({
           host: SSH_HOST,
           port: SSH_PORT,
           username: SSH_USER,
           password: SSH_PASSWORD,
           knownHosts: wrongKey,
-        },
+        }),
       });
 
       const error = await client
@@ -654,14 +651,13 @@ describe.skipIf(SKIP)("Integration — ServerQuery client", () => {
         `[${SSH_HOST}]:${SSH_PORT + 1} ${presented.keyType} ${Buffer.from(presented.key).toString("base64")}\n`,
       );
       const client = new QueryClient({
-        transport: {
-          kind: "ssh",
+        transport: sshQuery({
           host: SSH_HOST,
           port: SSH_PORT,
           username: SSH_USER,
           password: SSH_PASSWORD,
           knownHosts: elsewhere,
-        },
+        }),
       });
 
       const error = await client
@@ -1164,8 +1160,8 @@ describe.skipIf(SKIP || !GUEST)("Integration — guest ServerQuery", () => {
     return {
       transport:
         kind === "ssh"
-          ? { kind: "ssh", host: SSH_HOST, port: SSH_PORT, guest: true, knownHosts }
-          : { kind: "web", url: QUERY_URL, guest: true },
+          ? sshQuery({ host: SSH_HOST, port: SSH_PORT, guest: true, knownHosts })
+          : webQuery({ url: QUERY_URL, guest: true }),
       server: { id: 1 },
       // The Guest Server Query group decides whether a guest may register for
       // notifications; a client that does not need them does not ask.
@@ -1246,7 +1242,7 @@ describe.skipIf(SKIP || !GUEST)("Integration — guest ServerQuery", () => {
     "a WebQuery request with a wrong api key is not a guest",
     async () => {
       const client = new QueryClient({
-        transport: { kind: "web", url: QUERY_URL, apiKey: "not-a-key" },
+        transport: webQuery({ url: QUERY_URL, apiKey: "not-a-key" }),
         server: { id: 1 },
       });
       await expect(
@@ -1295,7 +1291,7 @@ describe.skipIf(SKIP || GUEST)("Integration — a server with no guest access", 
     "a guest over web is told there is no guest access, with the server's code",
     async () => {
       const error = await refusal({
-        transport: { kind: "web", url: QUERY_URL, guest: true },
+        transport: webQuery({ url: QUERY_URL, guest: true }),
         server: { id: 1 },
       });
       expect(error).toBeInstanceOf(GuestAccessError);
@@ -1309,7 +1305,7 @@ describe.skipIf(SKIP || GUEST)("Integration — a server with no guest access", 
     "a guest over ssh is told there is no guest access, with the login failure",
     async () => {
       const error = await refusal({
-        transport: { kind: "ssh", host: SSH_HOST, port: SSH_PORT, guest: true, knownHosts },
+        transport: sshQuery({ host: SSH_HOST, port: SSH_PORT, guest: true, knownHosts }),
         server: { id: 1 },
       });
       expect(error).toBeInstanceOf(GuestAccessError);
