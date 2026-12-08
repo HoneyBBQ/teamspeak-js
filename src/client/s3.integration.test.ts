@@ -24,7 +24,6 @@ import {
   addChannelPermission,
   addPrivilegeKey,
   asChannelID,
-  avatarFileName,
   createChannel,
   deleteChannel,
   deleteFile,
@@ -56,6 +55,8 @@ import {
   downloadS3Icon,
   removeS3Avatar,
   removeS3Icon,
+  s3AvatarPath,
+  s3IconPath,
   uploadS3Avatar,
   uploadS3Icon,
 } from "./api/s3-avatars.js";
@@ -369,7 +370,7 @@ describe.skipIf(!S3_ADDR)("S3 file transfer — live", () => {
       const got = await downloadS3Avatar(bystander, client.uid);
       expect(got && Buffer.from(got).equals(data)).toBe(true);
       // Kept in channel 0 under the uploader's avatar name, apart from the classic store.
-      expect(await paths(iconOwner, asChannelID(0))).toContain(`/${avatarFileName(client.uid)}`);
+      expect(await paths(iconOwner, asChannelID(0))).toContain(s3AvatarPath(client.uid));
 
       const cleared = nextEvent(
         bystander,
@@ -383,11 +384,9 @@ describe.skipIf(!S3_ADDR)("S3 file transfer — live", () => {
 
     it("refuses another client's avatar to delete", async () => {
       await uploadS3Avatar(client, Buffer.from("mine"));
-      const error = await deleteS3File(
-        bystander,
-        asChannelID(0),
-        `/${avatarFileName(client.uid)}`,
-      ).catch((e: unknown) => e);
+      const error = await deleteS3File(bystander, asChannelID(0), s3AvatarPath(client.uid)).catch(
+        (e: unknown) => e,
+      );
       expect((error as ServerError).code).toBe(2568);
       await removeS3Avatar(client);
     });
@@ -398,14 +397,43 @@ describe.skipIf(!S3_ADDR)("S3 file transfer — live", () => {
       });
     });
 
-    it("uploads an icon that a bystander downloads, and deletes it", async () => {
+    it("uploads an icon under /icons/icon_<id> that a bystander downloads, and deletes it", async () => {
       const data = Buffer.from(`\x89PNG icon ${RUN}`);
       const id = await uploadS3Icon(iconOwner, data);
       expect(id).toBe(iconIDOf(data));
+      const stored = await paths(iconOwner, asChannelID(0));
+      expect(stored).toContain(s3IconPath(id));
+      expect(stored).not.toContain(`/icon_${id}`);
+
       const got = await downloadS3Icon(bystander, id);
       expect(got && Buffer.from(got).equals(data)).toBe(true);
       await removeS3Icon(iconOwner, id);
+      expect(await paths(iconOwner, asChannelID(0))).not.toContain(s3IconPath(id));
       expect(await downloadS3Icon(bystander, id)).toBeUndefined();
+    });
+
+    it("downloads and removes an icon stored at /icons/icon_<id> via the generic S3 API", async () => {
+      const data = Buffer.from(`\x89PNG official client icon ${RUN}`);
+      const id = iconIDOf(data);
+      const path = `/icons/icon_${id}`;
+      await uploadS3File(iconOwner, asChannelID(0), path, data);
+      try {
+        const got = await downloadS3Icon(bystander, id);
+        expect(got && Buffer.from(got).equals(data)).toBe(true);
+
+        await removeS3Icon(iconOwner, id);
+        await expect(downloadS3File(bystander, asChannelID(0), path)).rejects.toMatchObject({
+          status: 404,
+        });
+      } finally {
+        await deleteS3File(iconOwner, asChannelID(0), path).catch(() => {});
+      }
+    });
+
+    it("refuses an icon over the size limit with 2049", async () => {
+      await expect(uploadS3Icon(iconOwner, Buffer.alloc(8193, 1))).rejects.toMatchObject({
+        code: 2049,
+      });
     });
 
     it("refuses icons to a client without b_icon_manage", async () => {

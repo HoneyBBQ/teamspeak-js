@@ -50,8 +50,8 @@ describe("icon ids", () => {
     }
   });
 
-  it("names the file as the server stores it", () => {
-    expect(iconFileName(asIconID(3009859579))).toBe("/icon_3009859579");
+  it("names the icon file without a leading slash, matching avatarFileName", () => {
+    expect(iconFileName(asIconID(3009859579))).toBe("icon_3009859579");
   });
 
   it("sets an icon as the signed permission value the server reported", async () => {

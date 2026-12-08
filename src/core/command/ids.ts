@@ -29,8 +29,9 @@ export type ChannelGroupID = bigint & { readonly __brand: "ChannelGroupID" };
 /** A permission's numeric id (`permid`), a 32-bit value assigned by the server build. */
 export type PermissionID = number & { readonly __brand: "PermissionID" };
 /**
- * An icon: the unsigned CRC32 of the icon file, which also names the file
- * (`/icon_<id>`) in the server's file area.
+ * An icon: the unsigned CRC32 of the icon file, which names `icon_<id>` in
+ * channel 0 (`/icon_<id>` over classic file transfer, `/icons/icon_<id>` over
+ * TeamSpeak 6 S3 file transfer).
  */
 export type IconID = number & { readonly __brand: "IconID" };
 

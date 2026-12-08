@@ -194,8 +194,9 @@ export async function uploadIcon(
   options: AvatarTransferOptions = {},
 ): Promise<IconID> {
   const id = iconIDOf(data);
+  const path = `/${iconFileName(id)}`;
   const cmd = commandPart(options);
-  const info = await initFileUpload(client, CHANNEL_ZERO, iconFileName(id), BigInt(data.length), {
+  const info = await initFileUpload(client, CHANNEL_ZERO, path, BigInt(data.length), {
     overwrite: true,
     ...cmd,
   });
@@ -207,7 +208,7 @@ export async function uploadIcon(
       transferPart(options),
     ),
   );
-  await verifyStored(client, CHANNEL_ZERO, iconFileName(id), BigInt(data.length), cmd);
+  await verifyStored(client, CHANNEL_ZERO, path, BigInt(data.length), cmd);
   return id;
 }
 
@@ -217,5 +218,5 @@ export function downloadIcon(
   id: IconID,
   options: AvatarTransferOptions = {},
 ): Promise<Uint8Array | undefined> {
-  return download(client, iconFileName(id), options);
+  return download(client, `/${iconFileName(id)}`, options);
 }

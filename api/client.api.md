@@ -686,6 +686,9 @@ export interface S3AvatarOptions extends CommandOptions, S3TransferOptions {
 }
 
 // @public
+export function s3AvatarPath(uid: UID | string): string;
+
+// @public
 export interface S3DownloadDataOptions extends S3TransferOptions {
     readonly seekPosition?: bigint | undefined;
 }
@@ -722,6 +725,9 @@ export interface S3FileUploadInfo {
     readonly size: bigint;
     readonly url: string;
 }
+
+// @public
+export function s3IconPath(id: IconID): string;
 
 // @public
 export class S3TransferError extends FileTransferError {

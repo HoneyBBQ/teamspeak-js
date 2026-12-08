@@ -149,6 +149,14 @@ describe("uploadAvatar and uploadIcon", () => {
     expect(id).toBe(iconIDOf(data));
     expect(uploadedChunks).toEqual([65_536, 65_536, size - 131_072]);
     expect(sent.map((r) => r.command)).toEqual(["ftinitupload", "ftgetfileinfo"]);
+    expect(Object.fromEntries(sent[0]!.params ?? [])).toMatchObject({
+      cid: 0n,
+      name: `/icon_${id}`,
+    });
+    expect(Object.fromEntries(sent[1]!.params ?? [])).toMatchObject({
+      cid: 0n,
+      name: `/icon_${id}`,
+    });
     expect(onSentCalls).toBe(2);
   });
 });
@@ -163,6 +171,10 @@ describe("downloadAvatar and downloadIcon", () => {
 
     const missingTs3 = fakeClient([new ServerError(ErrorCode.FileInvalidPath, "invalid path")]);
     expect(await downloadIcon(missingTs3.client, asIconID(9))).toBeUndefined();
+    expect(Object.fromEntries(missingTs3.sent[0]!.params ?? [])).toMatchObject({
+      cid: 0n,
+      name: "/icon_9",
+    });
   });
 
   it("refuses a download whose negotiated size exceeds maxSize and stops the transfer", async () => {

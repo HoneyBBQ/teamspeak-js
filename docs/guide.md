@@ -546,15 +546,22 @@ rejects when it was not, whatever became of the others.
 
 `uploadS3Avatar`, `downloadS3Avatar` and `removeS3Avatar`, and `uploadS3Icon`,
 `downloadS3Icon` and `removeS3Icon`, are the classic avatar and icon helpers
-over S3: channel 0's S3 file area. An avatar is stored under
-`avatarFileName(uid)` — the server keeps an S3 file under the name it is given,
-where a classic upload is renamed for the uploader — and `uploadS3Avatar` sets
-`client_flag_avatar` to its MD5 as `uploadAvatar` does; `removeS3Avatar`
-deletes it and empties the flag. A download of one that is not there resolves
-to `undefined`. The limits are the classic ones (`i_client_max_avatar_filesize`;
-`b_icon_manage` and `i_max_icon_filesize` for icons), refused with 2049 when
-signing. S3 avatars and icons are a store apart from the classic ones, as files
-are.
+over S3: channel 0's S3 file area. Unlike classic file transfer — where the
+server renames an avatar for the uploader and maps `/icon_<id>` into `icons/` —
+S3 presigning uses the requested key verbatim as the object path:
+
+- Avatars live at channel 0's root: `s3AvatarPath(uid)` (`/<avatarFileName(uid)>`).
+- Icons live under channel 0's `icons` directory: `s3IconPath(id)`
+  (`/icons/<iconFileName(id)>`, i.e. `/icons/icon_<id>`), matching the official
+  TeamSpeak 6 client.
+
+`uploadS3Avatar` sets `client_flag_avatar` to its MD5 as `uploadAvatar` does;
+`removeS3Avatar` deletes it and empties the flag. A download of an avatar or
+icon that is not there resolves to `undefined`. The limits are the classic ones
+(`i_client_max_avatar_filesize`; `b_icon_manage` and `i_max_icon_filesize` for
+icons, plus `i_ft_directory_create_power` when channel 0 already holds other
+files and has no `/icons/` entry yet), refused with 2049 when signing. S3
+avatars and icons are a store apart from the classic ones, as files are.
 
 ### Errors
 

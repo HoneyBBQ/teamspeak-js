@@ -77,4 +77,5 @@ with the same semantics, apart from what the languages make differ:
   at most 256 MiB by default, as `downloadFile` does; Go holds 64 MiB, as its
   `DownloadFile` does. `deleteS3File` takes one path or several, where Go has
   `DeleteS3File` and `DeleteS3Files`; deleting an S3 icon is `removeS3Icon`
-  (`RemoveS3Icon` in Go).
+  (`RemoveS3Icon` in Go); `s3AvatarPath` and `s3IconPath` build channel-0 S3
+  object paths for use with the low-level S3 functions.
