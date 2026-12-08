@@ -16,7 +16,7 @@
  * power. A server may know permissions this table does not, which is why
  * `permissionByName` takes any string.
  */
-const permissionNameValues = {
+export const PermissionName = {
   /** `b_serverinstance_help_view`: Retrieve information about ServerQuery commands. */
   ServerInstanceHelpView: "b_serverinstance_help_view",
   /** `b_serverinstance_info_view`: Retrieve global server information. */
@@ -1153,10 +1153,7 @@ const permissionNameValues = {
   /** `i_needed_modify_power_ft_max_file_size_mb`: The power needed to modify `i_ft_max_file_size_mb`. TeamSpeak 6 only. */
   NeededModifyPowerFTMaxFileSizeMB: "i_needed_modify_power_ft_max_file_size_mb",
 } as const;
-
-/** The permission names; see {@link PermissionName}'s entries for what each allows. */
-export const PermissionName: typeof permissionNameValues =
-  /* @__PURE__ */ Object.freeze(permissionNameValues);
+Object.freeze(PermissionName);
 
 /** A permission name a TeamSpeak 3.13 or 6 server knows. */
 export type PermissionName = (typeof PermissionName)[keyof typeof PermissionName];

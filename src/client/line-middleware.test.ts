@@ -3,13 +3,10 @@ import { randomBytes } from "node:crypto";
 import { Client, clientInternals, onSentLine } from "./client.js";
 import { generateIdentitySync } from "./crypto/identity.js";
 import { HandshakeError } from "./errors.js";
-import {
-  CommandTimeoutError,
-  NotConnectedError,
-  ServerError,
-  type CommandLine,
-  type LineMiddleware,
-} from "@honeybbq/teamspeak";
+import { CommandTimeoutError, NotConnectedError, ServerError } from "@honeybbq/teamspeak";
+import type { CommandLine, CommandMiddleware, LineMiddleware } from "@honeybbq/teamspeak";
+import { withVoiceResponse } from "../core/internal.js";
+import type { ResponseSpec } from "../core/internal.js";
 import { PacketType, type Packet } from "./transport/packet.js";
 import {
   FakeSocket,
@@ -447,5 +444,116 @@ describe("the connection's own lines", () => {
       expect(client.status).toBe("disconnected");
     }
     vi.restoreAllMocks();
+  });
+});
+
+describe("withVoiceResponse in Client.send", () => {
+  it("overrides response correlation for an arbitrary command not in responses.ts", async () => {
+    const { client } = await connected();
+    clientInternals(client).handlePacket(packet("channellistfinished"));
+    const sent = wire();
+
+    // 1. Inline notification answer before `error`.
+    const inlineSpec: ResponseSpec = { notifications: ["notify_custom_inline"] };
+    const inlinePending = client.send(
+      withVoiceResponse({ command: "custom_inline_cmd", params: [["x", "1"]] }, inlineSpec),
+    );
+    await settle();
+    expect(sent).toHaveLength(1);
+    clientInternals(client).handlePacket(packet("notify_custom_inline foo=bar"));
+    answer(client, sent[0]!, "0");
+    await expect(inlinePending).resolves.toEqual([{ foo: "bar" }]);
+
+    // 2. Correlated return_code answer with endsCommand (no trailing `error`).
+    const correlatedSpec: ResponseSpec = {
+      correlated: {
+        notifications: ["notify_custom_correlated"],
+        key: "return_code",
+        endsCommand: true,
+      },
+    };
+    const correlatedPending = client.send(
+      withVoiceResponse({ command: "custom_corr_cmd" }, correlatedSpec),
+    );
+    await settle();
+    expect(sent).toHaveLength(2);
+    const rc = /return_code=(\d+)/.exec(sent[1]!)![1]!;
+    clientInternals(client).handlePacket(
+      packet(`notify_custom_correlated result=ok return_code=${rc}`),
+    );
+    await expect(correlatedPending).resolves.toEqual([{ result: "ok", return_code: rc }]);
+
+    await client.disconnect({ signal: AbortSignal.timeout(1) });
+  });
+
+  it("preserves the captured ResponseSpec when commandMiddleware shallow-clones request and options asynchronously", async () => {
+    const cloningCmdMiddleware: CommandMiddleware = (next) => async (req, opts) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return next({ ...req }, { ...opts });
+    };
+    const cloningLineMiddleware: LineMiddleware = (next) => (l, o) =>
+      next({ ...l }, { signal: AbortSignal.any([o.signal, new AbortController().signal]) });
+
+    const { client } = await connected({
+      commandMiddleware: [cloningCmdMiddleware],
+      lineMiddleware: [cloningLineMiddleware],
+    });
+    clientInternals(client).handlePacket(packet("channellistfinished"));
+    const sent = wire();
+
+    const specA: ResponseSpec = {
+      correlated: { notifications: ["notify_alpha"], key: "return_code", endsCommand: true },
+    };
+    const specB: ResponseSpec = {
+      correlated: { notifications: ["notify_beta"], key: "return_code", endsCommand: true },
+    };
+
+    // Run two concurrent calls through async cloning middleware to ensure each
+    // keeps its own captured ResponseSpec without cross-talk.
+    const pendingA = client.send(withVoiceResponse({ command: "custom_alpha" }, specA));
+    const pendingB = client.send(withVoiceResponse({ command: "custom_beta" }, specB));
+    await until(() => sent.length === 2);
+
+    const rcA = /return_code=(\d+)/.exec(sent.find((s) => s.startsWith("custom_alpha"))!)![1]!;
+    const rcB = /return_code=(\d+)/.exec(sent.find((s) => s.startsWith("custom_beta"))!)![1]!;
+
+    clientInternals(client).handlePacket(packet(`notify_beta tag=b return_code=${rcB}`));
+    clientInternals(client).handlePacket(packet(`notify_alpha tag=a return_code=${rcA}`));
+
+    await expect(pendingA).resolves.toEqual([{ tag: "a", return_code: rcA }]);
+    await expect(pendingB).resolves.toEqual([{ tag: "b", return_code: rcB }]);
+    await client.disconnect({ signal: AbortSignal.timeout(1) });
+  });
+
+  it("does not leak an outer captured ResponseSpec into nested client.send or rewritten commands", async () => {
+    let nestedResult: Promise<Array<Record<string, string>>> | undefined;
+    const nestedMiddleware: CommandMiddleware = (next) => async (req, opts) => {
+      if (req.command === "custom_outer") {
+        nestedResult = client.send({ command: "custom_inner" });
+      }
+      return next({ ...req }, opts);
+    };
+
+    const { client } = await connected({ commandMiddleware: [nestedMiddleware] });
+    clientInternals(client).handlePacket(packet("channellistfinished"));
+    const sent = wire();
+
+    const outerSpec: ResponseSpec = { notifications: ["notify_outer_only"] };
+    const outerPending = client.send(withVoiceResponse({ command: "custom_outer" }, outerSpec));
+    await until(() => sent.length === 2);
+
+    // Answer the inner command first: notify_outer_only must NOT be attributed to custom_inner.
+    const innerLine = sent.find((s) => s.startsWith("custom_inner"))!;
+    const outerLine = sent.find((s) => s.startsWith("custom_outer"))!;
+    clientInternals(client).handlePacket(packet("notify_outer_only from=inner"));
+    answer(client, innerLine, "0");
+    await expect(nestedResult!).resolves.toEqual([]);
+
+    // Now answer the outer command: notify_outer_only IS attributed to custom_outer.
+    clientInternals(client).handlePacket(packet("notify_outer_only from=outer"));
+    answer(client, outerLine, "0");
+    await expect(outerPending).resolves.toEqual([{ from: "outer" }]);
+
+    await client.disconnect({ signal: AbortSignal.timeout(1) });
   });
 });

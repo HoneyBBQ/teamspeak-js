@@ -270,8 +270,8 @@ export async function getClientProperties(
   return firstRow(rows, "clientinfo");
 }
 
-/** The values of the table below, before freezing. */
-const connectionTrafficClassValues = {
+/** The three classes of traffic the server counts. */
+export const ConnectionTrafficClass = {
   /** Voice and whisper packets. */
   Speech: "speech",
   /** Ping and pong packets. */
@@ -279,9 +279,7 @@ const connectionTrafficClassValues = {
   /** Every other packet: commands, acknowledgements and the handshake. */
   Control: "control",
 } as const;
-/** The three classes of traffic the server counts. */
-export const ConnectionTrafficClass: typeof connectionTrafficClassValues =
-  /* @__PURE__ */ Object.freeze(connectionTrafficClassValues);
+Object.freeze(ConnectionTrafficClass);
 /** One of {@link ConnectionTrafficClass}. */
 export type ConnectionTrafficClass =
   (typeof ConnectionTrafficClass)[keyof typeof ConnectionTrafficClass];

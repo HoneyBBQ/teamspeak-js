@@ -85,7 +85,9 @@ import {
 import { splitCommandRows, sleep } from "../core/internal.js";
 import type { FileUploadInfo, FileDownloadInfo } from "@honeybbq/teamspeak";
 import { CommandTimeoutError, NotConnectedError } from "@honeybbq/teamspeak";
-import { responseSpec } from "../core/internal.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { getVoiceResponse, responseSpec } from "../core/internal.js";
+import type { ResponseSpec } from "../core/internal.js";
 import type { Readable, Writable } from "node:stream";
 import type {
   SocketFactory,
@@ -350,9 +352,18 @@ const VOICE_DROP_WARN_INTERVAL_MS = 10_000;
 /** The only commands handled before crypto init completes. */
 const PRE_INIT_COMMANDS: ReadonlySet<string> = new Set(["clientinitiv", "initivexpand2", "error"]);
 
-/** What the base of the line chain needs to know about the call a line belongs to: its `onSent`. */
+interface VoiceResponseContext {
+  readonly command: string;
+  readonly spec: ResponseSpec;
+}
+
+const voiceResponseContext = new AsyncLocalStorage<VoiceResponseContext | undefined>();
+
+/** What the base of the line chain needs to know about the call a line belongs to. */
 interface LineCall {
+  readonly command: string;
   readonly onSent: (() => void) | undefined;
+  readonly responseSpec: ResponseSpec | undefined;
   /** Whether `onSent` has been called: it fires at the first write only. */
   sent: boolean;
 }
@@ -555,9 +566,14 @@ export class Client implements CommandExecutor, AsyncDisposable {
     // changing them while those run would make the behaviour depend on timing.
     const cmdMiddlewares: readonly CommandMiddleware[] = options.commandMiddleware ?? [];
     this.#eventMiddlewares = options.eventMiddleware ?? [];
-    this.#send = buildCommandChain(cmdMiddlewares, (request, commandOptions = {}) =>
-      this.#exec(encodeRequest(request, prepareClientPassword), commandOptions),
-    );
+    this.#send = buildCommandChain(cmdMiddlewares, (request, commandOptions = {}) => {
+      const direct = getVoiceResponse(request);
+      const stored = voiceResponseContext.getStore();
+      const spec =
+        direct ??
+        (stored !== undefined && stored.command === request.command ? stored.spec : undefined);
+      return this.#exec(encodeRequest(request, prepareClientPassword), commandOptions, false, spec);
+    });
     const lineMiddlewares = options.lineMiddleware ?? [];
     this.#line = buildLineChain(lineMiddlewares, (line, lineOptions) =>
       this.#writeLine(line, lineOptions, false),
@@ -876,6 +892,9 @@ export class Client implements CommandExecutor, AsyncDisposable {
    */
   // oxlint-disable-next-line typescript/array-type -- the public API report spells this `[]`; respelling it changes the report
   exec(command: string, options: CommandOptions = {}): Promise<Record<string, string>[]> {
+    if (voiceResponseContext.getStore() !== undefined) {
+      return voiceResponseContext.run(undefined, () => this.#exec(command, options));
+    }
     return this.#exec(command, options);
   }
 
@@ -925,7 +944,14 @@ export class Client implements CommandExecutor, AsyncDisposable {
    */
   // oxlint-disable-next-line typescript/array-type -- the public API report spells this `[]`; respelling it changes the report
   send(request: CommandRequest, options: CommandOptions = {}): Promise<Record<string, string>[]> {
-    return this.#send(request, options);
+    // Capture any internal ResponseSpec BEFORE running commandMiddleware so
+    // user middleware that shallow-clones `{ ...request }` cannot strip it.
+    const spec = getVoiceResponse(request);
+    if (spec === undefined && voiceResponseContext.getStore() === undefined) {
+      return this.#send(request, options);
+    }
+    const ctx = spec === undefined ? undefined : { command: request.command, spec };
+    return voiceResponseContext.run(ctx, () => this.#send(request, options));
   }
 
   #sendLine(line: string): void {
@@ -938,21 +964,26 @@ export class Client implements CommandExecutor, AsyncDisposable {
     command: string,
     options: CommandOptions,
     goodbye = false,
+    spec?: ResponseSpec,
   ): Promise<Array<Record<string, string>>> {
     if (!commandChannel.hasSubscribers) {
-      return this.#execUntraced(command, options, goodbye);
+      return this.#execUntraced(command, options, goodbye, spec);
     }
     const trace: CommandTrace = {
       command: parseCommand(command)?.name ?? "",
       client: this,
     };
-    return commandChannel.tracePromise(() => this.#execUntraced(command, options, goodbye), trace);
+    return commandChannel.tracePromise(
+      () => this.#execUntraced(command, options, goodbye, spec),
+      trace,
+    );
   }
 
   async #execUntraced(
     command: string,
     options: CommandOptions,
     goodbye: boolean,
+    spec?: ResponseSpec,
   ): Promise<Array<Record<string, string>>> {
     const { signal, timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS, onSent } = options;
     signal?.throwIfAborted();
@@ -960,7 +991,13 @@ export class Client implements CommandExecutor, AsyncDisposable {
     // as a timeout, which reads like a slow server rather than a usage error.
     if (!this.#canSend(goodbye)) throw new NotConnectedError();
     const name = parseCommand(command)?.name ?? "";
-    return this.#runLine(name, command, { signal, timeoutMs, onSent, goodbye });
+    return this.#runLine(name, command, {
+      signal,
+      timeoutMs,
+      onSent,
+      goodbye,
+      responseSpec: spec,
+    });
   }
 
   /**
@@ -979,6 +1016,7 @@ export class Client implements CommandExecutor, AsyncDisposable {
       readonly onSent?: (() => void) | undefined;
       readonly goodbye?: boolean;
       readonly noWait?: boolean;
+      readonly responseSpec?: ResponseSpec | undefined;
     },
   ): Promise<Array<Record<string, string>>> {
     const { signal, timeoutMs, goodbye = false } = call;
@@ -1003,7 +1041,12 @@ export class Client implements CommandExecutor, AsyncDisposable {
     });
     gaveUp.catch(() => {});
     const line: CommandLine = { name, text };
-    const state: LineCall = { onSent: call.onSent, sent: false };
+    const state: LineCall = {
+      command: name,
+      onSent: call.onSent,
+      responseSpec: call.responseSpec,
+      sent: false,
+    };
     this.#calls.set(line, state);
     this.#calls.set(abort.signal, state);
     try {
@@ -1062,7 +1105,14 @@ export class Client implements CommandExecutor, AsyncDisposable {
     // Which notifications answer this command, and — for answers that arrive
     // after the `error` — the request field they echo back.
     const parsed = parseCommand(line.text);
-    const spec = responseSpec(line.name);
+    const call = this.#calls.get(line) ?? this.#calls.get(signal);
+    const stored = voiceResponseContext.getStore();
+    const spec =
+      call?.responseSpec !== undefined && call.command === line.name
+        ? call.responseSpec
+        : call === undefined && stored !== undefined && stored.command === line.name
+          ? stored.spec
+          : responseSpec(line.name);
     const key = spec?.correlated?.key;
     const correlation = key === undefined ? undefined : parsed?.params[key];
     const echo = spec?.echoKey === undefined ? undefined : parsed?.params[spec.echoKey];

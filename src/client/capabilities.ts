@@ -20,11 +20,10 @@ import {
   asServerID,
   HostMessageMode,
   serverFamilyForVersion,
-  type ServerFamily,
-  type ServerID,
+  uidAlgorithmForVersion,
 } from "@honeybbq/teamspeak";
+import type { ServerFamily, ServerID, UIDAlgorithm } from "@honeybbq/teamspeak";
 import { parseUint64 } from "../core/internal.js";
-import { uidAlgorithmForVersion, type UIDAlgorithm } from "./crypto/identity.js";
 
 /** What a server said about itself in the handshake. */
 export interface ServerCapabilities {

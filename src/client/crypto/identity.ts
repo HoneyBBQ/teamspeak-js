@@ -7,7 +7,8 @@ import {
   type KeyObject,
 } from "node:crypto";
 import { InvalidIdentityError } from "../errors.js";
-import { asUID, type UID } from "@honeybbq/teamspeak";
+import { asUID } from "@honeybbq/teamspeak";
+import type { UID, UIDAlgorithm } from "@honeybbq/teamspeak";
 
 const P256_SCALAR_SIZE = 32;
 const P256_UNCOMPRESSED_KEY_SIZE = 65;
@@ -247,36 +248,6 @@ function generateKey(): KeyObject {
 }
 
 /** The values of the table below, before freezing. */
-const uidAlgorithmValues = {
-  /** SHA-1, 20 bytes: a TeamSpeak 3 server. */
-  SHA1: "sha1",
-  /** SHA-256, 32 bytes: a TeamSpeak 6 server. */
-  SHA256: "sha256",
-} as const;
-/**
- * The hash a server uses for `client_unique_identifier`, keyed by the server's
- * major version.
- *
- * TeamSpeak 3 hashes the canonical public key with SHA-1 (20 bytes); TeamSpeak
- * 6 switched to SHA-256 (32 bytes). The algorithm is not negotiable on the
- * wire, so a client that guesses wrong computes a UID that matches nothing the
- * server ever sends — self-identification by UID silently fails.
- */
-export const UIDAlgorithm: typeof uidAlgorithmValues =
-  /* @__PURE__ */ Object.freeze(uidAlgorithmValues);
-/**
- * One of {@link UIDAlgorithm}. May gain members in a minor release, should a
- * server generation change the hash again: a `switch` over it needs a default
- * case.
- */
-export type UIDAlgorithm = (typeof UIDAlgorithm)[keyof typeof UIDAlgorithm];
-
-/** Pick the UID hash from a `virtualserver_version` string, e.g. "6.0.0-beta13.1". */
-export function uidAlgorithmForVersion(version: string): UIDAlgorithm {
-  const major = Number.parseInt(version, 10);
-  return Number.isNaN(major) || major < 6 ? UIDAlgorithm.SHA1 : UIDAlgorithm.SHA256;
-}
-
 /**
  * The unique identifier of a public key in TeamSpeak's encoding, hashed with
  * `algorithm`: SHA-1 for a TeamSpeak 3 server, SHA-256 for TeamSpeak 6.

@@ -19,8 +19,8 @@
  * minor release: a `switch` over one needs a default case.
  */
 
-/** The values of the table below, before freezing. */
-const groupTypeValues = {
+/** What kind of group a server or channel group is (`type`). */
+export const GroupType = {
   /**
    * A template: the server copies it to create the groups of a new virtual
    * server, and no client can be a member.
@@ -31,14 +31,13 @@ const groupTypeValues = {
   /** A group for ServerQuery clients. */
   Query: 2,
 } as const;
-/** What kind of group a server or channel group is (`type`). */
-export const GroupType: typeof groupTypeValues = /* @__PURE__ */ Object.freeze(groupTypeValues);
+Object.freeze(GroupType);
 
 /** A group type. */
 export type GroupType = (typeof GroupType)[keyof typeof GroupType];
 
-/** The values of the table below, before freezing. */
-const groupNameModeValues = {
+/** Where a group's name is shown beside a member's nickname (`namemode`). */
+export const GroupNameMode = {
   /** No group name is shown. */
   Hidden: 0,
   /** The group name is shown before the nickname. */
@@ -46,15 +45,13 @@ const groupNameModeValues = {
   /** The group name is shown after the nickname. */
   After: 2,
 } as const;
-/** Where a group's name is shown beside a member's nickname (`namemode`). */
-export const GroupNameMode: typeof groupNameModeValues =
-  /* @__PURE__ */ Object.freeze(groupNameModeValues);
+Object.freeze(GroupNameMode);
 
 /** A group name mode. */
 export type GroupNameMode = (typeof GroupNameMode)[keyof typeof GroupNameMode];
 
-/** The values of the table below, before freezing. */
-const hostMessageModeValues = {
+/** How a server's host message is to be shown (`virtualserver_hostmessage_mode`). */
+export const HostMessageMode = {
   /** Show nothing. */
   None: 0,
   /** Show the message in the log. */
@@ -64,29 +61,25 @@ const hostMessageModeValues = {
   /** Show the message in a modal dialog, then disconnect. */
   ModalQuit: 3,
 } as const;
-/** How a server's host message is to be shown (`virtualserver_hostmessage_mode`). */
-export const HostMessageMode: typeof hostMessageModeValues =
-  /* @__PURE__ */ Object.freeze(hostMessageModeValues);
+Object.freeze(HostMessageMode);
 
 /** A host message mode. */
 export type HostMessageMode = (typeof HostMessageMode)[keyof typeof HostMessageMode];
 
-/** The values of the table below, before freezing. */
-const privilegeKeyTypeValues = {
+/** Which kind of group a privilege key grants (`token_type`). */
+export const PrivilegeKeyType = {
   /** The key grants a server group. */
   ServerGroup: 0,
   /** The key grants a channel group in one channel. */
   ChannelGroup: 1,
 } as const;
-/** Which kind of group a privilege key grants (`token_type`). */
-export const PrivilegeKeyType: typeof privilegeKeyTypeValues =
-  /* @__PURE__ */ Object.freeze(privilegeKeyTypeValues);
+Object.freeze(PrivilegeKeyType);
 
 /** A privilege key type. */
 export type PrivilegeKeyType = (typeof PrivilegeKeyType)[keyof typeof PrivilegeKeyType];
 
-/** The values of the table below, before freezing. */
-const apiKeyScopeValues = {
+/** What an API key may do (`scope`). */
+export const APIKeyScope = {
   /** Read-only access to the query API. */
   Read: "read",
   /** Read and change what a query client may change. */
@@ -94,15 +87,17 @@ const apiKeyScopeValues = {
   /** Everything the owner may do, including managing API keys. */
   Manage: "manage",
 } as const;
-/** What an API key may do (`scope`). */
-export const APIKeyScope: typeof apiKeyScopeValues =
-  /* @__PURE__ */ Object.freeze(apiKeyScopeValues);
+Object.freeze(APIKeyScope);
 
 /** An API key scope. */
 export type APIKeyScope = (typeof APIKeyScope)[keyof typeof APIKeyScope];
 
-/** The values of the table below, before freezing. */
-const groupAutoUpdateTypeValues = {
+/**
+ * Which regular groups a permission change reaches on every virtual server:
+ * the groups whose `i_group_auto_update_type` permission has this value
+ * (`sgtype`).
+ */
+export const GroupAutoUpdateType = {
   /** The channel guest groups. */
   ChannelGuest: 10,
   /** The server guest groups. */
@@ -122,32 +117,25 @@ const groupAutoUpdateTypeValues = {
   /** The query admin groups. */
   QueryAdmin: 50,
 } as const;
-/**
- * Which regular groups a permission change reaches on every virtual server:
- * the groups whose `i_group_auto_update_type` permission has this value
- * (`sgtype`).
- */
-export const GroupAutoUpdateType: typeof groupAutoUpdateTypeValues =
-  /* @__PURE__ */ Object.freeze(groupAutoUpdateTypeValues);
+Object.freeze(GroupAutoUpdateType);
 
 /** A group auto update type. */
 export type GroupAutoUpdateType = (typeof GroupAutoUpdateType)[keyof typeof GroupAutoUpdateType];
 
-/** The values of the table below, before freezing. */
-const clientTypeValues = {
+/** What kind of connection a client is (`client_type`). */
+export const ClientType = {
   /** A voice client, such as the TeamSpeak application or this SDK's client. */
   Voice: 0,
   /** A ServerQuery client. */
   Query: 1,
 } as const;
-/** What kind of connection a client is (`client_type`). */
-export const ClientType: typeof clientTypeValues = /* @__PURE__ */ Object.freeze(clientTypeValues);
+Object.freeze(ClientType);
 
 /** A client type. */
 export type ClientType = (typeof ClientType)[keyof typeof ClientType];
 
-/** The values of the table below, before freezing. */
-const codecValues = {
+/** A voice codec: the one a channel uses (`channel_codec`). */
+export const Codec = {
   /** Speex at 8 kHz. Current clients no longer play it. */
   SpeexNarrowband: 0,
   /** Speex at 16 kHz. Current clients no longer play it. */
@@ -161,14 +149,13 @@ const codecValues = {
   /** Opus tuned for music, stereo. */
   OpusMusic: 5,
 } as const;
-/** A voice codec: the one a channel uses (`channel_codec`). */
-export const Codec: typeof codecValues = /* @__PURE__ */ Object.freeze(codecValues);
+Object.freeze(Codec);
 
 /** A voice codec. */
 export type Codec = (typeof Codec)[keyof typeof Codec];
 
-/** The values of the table below, before freezing. */
-const permissionTargetValues = {
+/** What a permission is set on, as `permfind` and `permoverview` report it (`t`). */
+export const PermissionTarget = {
   /** A server group. */
   ServerGroup: 0,
   /** A client, server-wide. */
@@ -180,15 +167,13 @@ const permissionTargetValues = {
   /** A client within one channel. */
   ChannelClient: 4,
 } as const;
-/** What a permission is set on, as `permfind` and `permoverview` report it (`t`). */
-export const PermissionTarget: typeof permissionTargetValues =
-  /* @__PURE__ */ Object.freeze(permissionTargetValues);
+Object.freeze(PermissionTarget);
 
 /** A permission target. */
 export type PermissionTarget = (typeof PermissionTarget)[keyof typeof PermissionTarget];
 
-/** The values of the table below, before freezing. */
-const textMessageTargetValues = {
+/** Where a text message goes (`targetmode`), as text message events report it. */
+export const TextMessageTarget = {
   /** A private message to one client. */
   Client: 1,
   /** A message to the sender's current channel. */
@@ -196,15 +181,13 @@ const textMessageTargetValues = {
   /** A message to everyone on the virtual server. */
   Server: 3,
 } as const;
-/** Where a text message goes (`targetmode`), as text message events report it. */
-export const TextMessageTarget: typeof textMessageTargetValues =
-  /* @__PURE__ */ Object.freeze(textMessageTargetValues);
+Object.freeze(TextMessageTarget);
 
 /** A text message target. */
 export type TextMessageTarget = (typeof TextMessageTarget)[keyof typeof TextMessageTarget];
 
-/** The values of the table below, before freezing. */
-const logLevelValues = {
+/** A server log severity, matching the server's own levels (`loglevel`). */
+export const LogLevel = {
   /** An error. */
   Error: 1,
   /** A warning. */
@@ -214,14 +197,16 @@ const logLevelValues = {
   /** Routine information. */
   Info: 4,
 } as const;
-/** A server log severity, matching the server's own levels (`loglevel`). */
-export const LogLevel: typeof logLevelValues = /* @__PURE__ */ Object.freeze(logLevelValues);
+Object.freeze(LogLevel);
 
 /** A log level. */
 export type LogLevel = (typeof LogLevel)[keyof typeof LogLevel];
 
-/** The values of the table below, before freezing. */
-const bannerModeValues = {
+/**
+ * How a banner image is fitted to its space: a channel's (`channel_banner_mode`)
+ * and the server's host banner (`virtualserver_hostbanner_mode`).
+ */
+export const BannerMode = {
   /** Show the image at its own size. */
   NoAdjust: 0,
   /** Scale the image to fill its space, ignoring its aspect ratio. */
@@ -229,17 +214,13 @@ const bannerModeValues = {
   /** Scale the image to fit its space, keeping its aspect ratio. */
   AdjustKeepAspect: 2,
 } as const;
-/**
- * How a banner image is fitted to its space: a channel's (`channel_banner_mode`)
- * and the server's host banner (`virtualserver_hostbanner_mode`).
- */
-export const BannerMode: typeof bannerModeValues = /* @__PURE__ */ Object.freeze(bannerModeValues);
+Object.freeze(BannerMode);
 
 /** A banner mode. */
 export type BannerMode = (typeof BannerMode)[keyof typeof BannerMode];
 
-/** The values of the table below, before freezing. */
-const codecEncryptionModeValues = {
+/** Whether the virtual server encrypts voice (`virtualserver_codec_encryption_mode`). */
+export const CodecEncryptionMode = {
   /** Each channel decides, by its `channel_codec_is_unencrypted`. */
   PerChannel: 0,
   /** Voice is never encrypted, whatever the channel says. */
@@ -247,15 +228,16 @@ const codecEncryptionModeValues = {
   /** Voice is always encrypted, whatever the channel says. */
   ForcedOn: 2,
 } as const;
-/** Whether the virtual server encrypts voice (`virtualserver_codec_encryption_mode`). */
-export const CodecEncryptionMode: typeof codecEncryptionModeValues =
-  /* @__PURE__ */ Object.freeze(codecEncryptionModeValues);
+Object.freeze(CodecEncryptionMode);
 
 /** A codec encryption mode. */
 export type CodecEncryptionMode = (typeof CodecEncryptionMode)[keyof typeof CodecEncryptionMode];
 
-/** The values of the table below, before freezing. */
-const virtualServerStatusValues = {
+/**
+ * The state of a virtual server (`virtualserver_status`), as `serverlist` and
+ * `whoami` report it.
+ */
+export const VirtualServerStatus = {
   /** Running, and voice clients can connect. */
   Online: "online",
   /** Stopped. */
@@ -271,18 +253,16 @@ const virtualServerStatusValues = {
    */
   OnlineVirtual: "online virtual",
 } as const;
-/**
- * The state of a virtual server (`virtualserver_status`), as `serverlist` and
- * `whoami` report it.
- */
-export const VirtualServerStatus: typeof virtualServerStatusValues =
-  /* @__PURE__ */ Object.freeze(virtualServerStatusValues);
+Object.freeze(VirtualServerStatus);
 
 /** A virtual server status. */
 export type VirtualServerStatus = (typeof VirtualServerStatus)[keyof typeof VirtualServerStatus];
 
-/** The values of the table below, before freezing. */
-const bindingSubsystemValues = {
+/**
+ * What listens on an instance binding (`subsystem`), as `bindinglist` takes
+ * and reports it.
+ */
+export const BindingSubsystem = {
   /** The voice port. */
   Voice: "voice",
   /** The ServerQuery port. */
@@ -290,12 +270,7 @@ const bindingSubsystemValues = {
   /** The file transfer port. */
   FileTransfer: "filetransfer",
 } as const;
-/**
- * What listens on an instance binding (`subsystem`), as `bindinglist` takes
- * and reports it.
- */
-export const BindingSubsystem: typeof bindingSubsystemValues =
-  /* @__PURE__ */ Object.freeze(bindingSubsystemValues);
+Object.freeze(BindingSubsystem);
 
 /** A binding subsystem. */
 export type BindingSubsystem = (typeof BindingSubsystem)[keyof typeof BindingSubsystem];

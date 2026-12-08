@@ -13,7 +13,7 @@
  * voice protocol only is not a ServerQuery command. A server may know commands
  * this table does not.
  */
-const commandNameValues = {
+export const CommandName = {
   /** `apikeyadd`: Creates a new api key with the given scope for the invoking user. */
   APIKeyAdd: "apikeyadd",
   /** `apikeydel`: Deletes an apikey. */
@@ -373,10 +373,7 @@ const commandNameValues = {
   /** `whoami`: Displays information about your current ServerQuery connection including your loginname, etc. */
   WhoAmI: "whoami",
 } as const;
-
-/** The command names; see {@link CommandName}'s entries for what each does. */
-export const CommandName: typeof commandNameValues =
-  /* @__PURE__ */ Object.freeze(commandNameValues);
+Object.freeze(CommandName);
 
 /** A command name a TeamSpeak 3.13 or 6 server knows. */
 export type CommandName = (typeof CommandName)[keyof typeof CommandName];

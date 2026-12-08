@@ -19,6 +19,8 @@
  * Commands not listed answer with nameless rows, or with nothing.
  */
 
+import type { CommandRequest } from "./request.js";
+
 /** How the voice protocol delivers one command's data. */
 export interface ResponseSpec {
   /**
@@ -201,4 +203,30 @@ export const RESPONSES: Readonly<Record<string, ResponseSpec>> = {
 /** The response shape of a command, or undefined for plain rows. */
 export function responseSpec(command: string): ResponseSpec | undefined {
   return Object.hasOwn(RESPONSES, command) ? RESPONSES[command] : undefined;
+}
+
+const VOICE_RESPONSE_SPEC: unique symbol = Symbol("teamspeak.voiceResponse");
+
+type TaggedCommandRequest = CommandRequest & {
+  readonly [VOICE_RESPONSE_SPEC]?: ResponseSpec | undefined;
+};
+
+/**
+ * Attach a voice-protocol {@link ResponseSpec} to a {@link CommandRequest} for
+ * commands owned outside `core` (such as S3 file transfer or streams).
+ *
+ * Returns a shallow copy carrying the spec on a non-enumerable private symbol,
+ * so it never leaks to `Object.keys` or `JSON.stringify` and never mutates the
+ * caller's object. `Client.send` captures it before running `commandMiddleware`
+ * so shallow `{ ...request }` clones in user middleware cannot strip it.
+ */
+export function withVoiceResponse(request: CommandRequest, spec: ResponseSpec): CommandRequest {
+  const tagged: CommandRequest = { ...request };
+  Object.defineProperty(tagged, VOICE_RESPONSE_SPEC, { value: spec, enumerable: false });
+  return tagged;
+}
+
+/** Read the voice-protocol {@link ResponseSpec} attached by {@link withVoiceResponse}, if any. */
+export function getVoiceResponse(request: CommandRequest): ResponseSpec | undefined {
+  return (request as TaggedCommandRequest)[VOICE_RESPONSE_SPEC];
 }

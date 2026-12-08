@@ -12,8 +12,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { getVersion, serverFamilyForVersion, whoAmI } from "@honeybbq/teamspeak";
-import { uidAlgorithmForVersion } from "../client/crypto/identity.js";
+import {
+  getVersion,
+  serverFamilyForVersion,
+  uidAlgorithmForVersion,
+  whoAmI,
+} from "@honeybbq/teamspeak";
 import { QueryClient } from "./client.js";
 import type { QueryClientOptions } from "./options.js";
 import { connectSsh } from "./ssh.js";

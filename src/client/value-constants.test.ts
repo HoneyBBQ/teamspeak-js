@@ -1,12 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { FileTransferStage, UIDAlgorithm, ViewStatus } from "./index.js";
-
-describe("UIDAlgorithm", () => {
-  it("is frozen and its type is exactly its values", () => {
-    expect(Object.isFrozen(UIDAlgorithm)).toBe(true);
-    expectTypeOf<UIDAlgorithm>().toEqualTypeOf<"sha1" | "sha256">();
-  });
-});
+import { FileTransferStage, ViewStatus } from "./index.js";
 
 describe("ViewStatus", () => {
   it("is frozen and its type is exactly its values", () => {

@@ -189,8 +189,8 @@ export type Listener<M, K extends keyof M> = M[K] extends void
   ? () => void
   : (payload: M[K]) => void;
 
-/** The values of the table below, before freezing. */
-const clientStatusValues = {
+/** Where a client is in its connection's life. */
+export const ClientStatus = {
   /** Not connected: before `connect()`, after `disconnect()`, or after a drop. */
   Disconnected: "disconnected",
   /** Connecting: `connect()` is waiting for the handshake. */
@@ -198,17 +198,15 @@ const clientStatusValues = {
   /** Connected: the handshake completed and commands can be sent. */
   Connected: "connected",
 } as const;
-/** Where a client is in its connection's life. */
-export const ClientStatus: typeof clientStatusValues =
-  /* @__PURE__ */ Object.freeze(clientStatusValues);
+Object.freeze(ClientStatus);
 /**
  * One of {@link ClientStatus}. May gain members in a minor release: a
  * `switch` over it needs a default case.
  */
 export type ClientStatus = (typeof ClientStatus)[keyof typeof ClientStatus];
 
-/** The values of the table below, before freezing. */
-const serverFamilyValues = {
+/** The server generation a version string belongs to. */
+export const ServerFamily = {
   /** TeamSpeak 3: major version 3. */
   TS3: "ts3",
   /** TeamSpeak 6: major version 6 or later. */
@@ -216,9 +214,7 @@ const serverFamilyValues = {
   /** A version string that names neither generation, or has no number. */
   Unknown: "unknown",
 } as const;
-/** The server generation a version string belongs to. */
-export const ServerFamily: typeof serverFamilyValues =
-  /* @__PURE__ */ Object.freeze(serverFamilyValues);
+Object.freeze(ServerFamily);
 /**
  * One of {@link ServerFamily}. May gain members in a minor release, as server
  * generations appear: a `switch` over it needs a default case.
@@ -239,8 +235,42 @@ export function serverFamilyForVersion(version: string): ServerFamily {
   return ServerFamily.Unknown;
 }
 
-/** The values of the table below, before freezing. */
-const serverExtensionValues = {
+/**
+ * The hash a server uses for `client_unique_identifier`, keyed by the server's
+ * major version.
+ *
+ * TeamSpeak 3 hashes the canonical public key with SHA-1 (20 bytes); TeamSpeak
+ * 6 switched to SHA-256 (32 bytes). The algorithm is not negotiable on the
+ * wire, so a client that guesses wrong computes a UID that matches nothing the
+ * server ever sends — self-identification by UID silently fails.
+ */
+export const UIDAlgorithm = {
+  /** SHA-1, 20 bytes: a TeamSpeak 3 server. */
+  SHA1: "sha1",
+  /** SHA-256, 32 bytes: a TeamSpeak 6 server. */
+  SHA256: "sha256",
+} as const;
+Object.freeze(UIDAlgorithm);
+/**
+ * One of {@link UIDAlgorithm}. May gain members in a minor release, should a
+ * server generation change the hash again: a `switch` over it needs a default
+ * case.
+ */
+export type UIDAlgorithm = (typeof UIDAlgorithm)[keyof typeof UIDAlgorithm];
+
+/** Pick the UID hash from a `virtualserver_version` string, e.g. "6.0.0-beta13.1". */
+export function uidAlgorithmForVersion(version: string): UIDAlgorithm {
+  const major = Number.parseInt(version, 10);
+  return Number.isNaN(major) || major < 6 ? UIDAlgorithm.SHA1 : UIDAlgorithm.SHA256;
+}
+
+/**
+ * The extensions a server names in `virtualserver_capability_extensions`
+ * (`serverCapabilities.extensions`), as TeamSpeak 6 6.0.0-beta13.1 names them.
+ * The names are compared as sent, so case matters. A TeamSpeak 3 server names
+ * none.
+ */
+export const ServerExtension = {
   /** Named by every TeamSpeak 6 server measured. Nothing in the SDK depends on it. */
   FileTime: "FILETIME",
   /** Peer to peer streams (screen share), which `@honeybbq/teamspeak/stream` needs. */
@@ -248,14 +278,7 @@ const serverExtensionValues = {
   /** S3 file transfer, which the client's `uploadS3File` and the other S3 functions need. */
   S3: "s3",
 } as const;
-/**
- * The extensions a server names in `virtualserver_capability_extensions`
- * (`serverCapabilities.extensions`), as TeamSpeak 6 6.0.0-beta13.1 names them.
- * The names are compared as sent, so case matters. A TeamSpeak 3 server names
- * none.
- */
-export const ServerExtension: typeof serverExtensionValues =
-  /* @__PURE__ */ Object.freeze(serverExtensionValues);
+Object.freeze(ServerExtension);
 /**
  * One of {@link ServerExtension}. A server may name others, and the table may
  * gain members in a minor release.

@@ -124,20 +124,15 @@ export interface APIKeyOptions extends CommandOptions {
     readonly ownerDatabaseID?: ClientDBID | undefined;
 }
 
-// Warning: (ae-forgotten-export) The symbol "apiKeyScopeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const APIKeyScope: typeof apiKeyScopeValues;
-
-// @public
-export type APIKeyScope = (typeof APIKeyScope)[keyof typeof APIKeyScope];
-
-// @public
-const apiKeyScopeValues: {
+export const APIKeyScope: {
     readonly Read: "read";
     readonly Write: "write";
     readonly Manage: "manage";
 };
+
+// @public
+export type APIKeyScope = (typeof APIKeyScope)[keyof typeof APIKeyScope];
 
 // @public
 export function applyChannelChanges(channel: Channel, changes: ChannelChanges): Channel;
@@ -266,20 +261,15 @@ export interface BanListOptions extends CommandOptions {
     readonly start?: number | undefined;
 }
 
-// Warning: (ae-forgotten-export) The symbol "bannerModeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const BannerMode: typeof bannerModeValues;
-
-// @public
-export type BannerMode = (typeof BannerMode)[keyof typeof BannerMode];
-
-// @public
-const bannerModeValues: {
+export const BannerMode: {
     readonly NoAdjust: 0;
     readonly AdjustIgnoreAspect: 1;
     readonly AdjustKeepAspect: 2;
 };
+
+// @public
+export type BannerMode = (typeof BannerMode)[keyof typeof BannerMode];
 
 // @public
 export type BanOptions = BanFields;
@@ -301,20 +291,21 @@ export interface BindingListOptions extends CommandOptions {
     readonly subsystem?: BindingSubsystem | undefined;
 }
 
-// Warning: (ae-forgotten-export) The symbol "bindingSubsystemValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const BindingSubsystem: typeof bindingSubsystemValues;
+export const BindingSubsystem: {
+    readonly Voice: "voice";
+    readonly Query: "query";
+    readonly FileTransfer: "filetransfer";
+};
 
 // @public
 export type BindingSubsystem = (typeof BindingSubsystem)[keyof typeof BindingSubsystem];
 
 // @public
-const bindingSubsystemValues: {
-    readonly Voice: "voice";
-    readonly Query: "query";
-    readonly FileTransfer: "filetransfer";
-};
+export type ByteSink = WritableStream<Uint8Array>;
+
+// @public
+export type ByteSource = Uint8Array | Blob | ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>;
 
 // @public
 export interface Channel {
@@ -774,20 +765,15 @@ export interface ClientsKickOptions extends ClientKickOptions, BatchOptions {
 export interface ClientsMoveOptions extends ClientMoveOptions, BatchOptions {
 }
 
-// Warning: (ae-forgotten-export) The symbol "clientStatusValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const ClientStatus: typeof clientStatusValues;
-
-// @public
-export type ClientStatus = (typeof ClientStatus)[keyof typeof ClientStatus];
-
-// @public
-const clientStatusValues: {
+export const ClientStatus: {
     readonly Disconnected: "disconnected";
     readonly Connecting: "connecting";
     readonly Connected: "connected";
 };
+
+// @public
+export type ClientStatus = (typeof ClientStatus)[keyof typeof ClientStatus];
 
 // @public
 export interface ClientTraffic {
@@ -797,19 +783,14 @@ export interface ClientTraffic {
     readonly packets: number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "clientTypeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const ClientType: typeof clientTypeValues;
-
-// @public
-export type ClientType = (typeof ClientType)[keyof typeof ClientType];
-
-// @public
-const clientTypeValues: {
+export const ClientType: {
     readonly Voice: 0;
     readonly Query: 1;
 };
+
+// @public
+export type ClientType = (typeof ClientType)[keyof typeof ClientType];
 
 // @public
 export interface ClientUIDInfo {
@@ -854,31 +835,8 @@ export interface ClientVersion {
 // @public
 export function closePrivateChat(client: CommandExecutor, clid: ClientID, options?: CommandOptions): Promise<void>;
 
-// Warning: (ae-forgotten-export) The symbol "codecValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const Codec: typeof codecValues;
-
-// @public
-export type Codec = (typeof Codec)[keyof typeof Codec];
-
-// Warning: (ae-forgotten-export) The symbol "codecEncryptionModeValues" needs to be exported by the entry point index.d.ts
-//
-// @public
-export const CodecEncryptionMode: typeof codecEncryptionModeValues;
-
-// @public
-export type CodecEncryptionMode = (typeof CodecEncryptionMode)[keyof typeof CodecEncryptionMode];
-
-// @public
-const codecEncryptionModeValues: {
-    readonly PerChannel: 0;
-    readonly ForcedOff: 1;
-    readonly ForcedOn: 2;
-};
-
-// @public
-const codecValues: {
+export const Codec: {
     readonly SpeexNarrowband: 0;
     readonly SpeexWideband: 1;
     readonly SpeexUltraWideband: 2;
@@ -886,6 +844,19 @@ const codecValues: {
     readonly OpusVoice: 4;
     readonly OpusMusic: 5;
 };
+
+// @public
+export type Codec = (typeof Codec)[keyof typeof Codec];
+
+// @public
+export const CodecEncryptionMode: {
+    readonly PerChannel: 0;
+    readonly ForcedOff: 1;
+    readonly ForcedOn: 2;
+};
+
+// @public
+export type CodecEncryptionMode = (typeof CodecEncryptionMode)[keyof typeof CodecEncryptionMode];
 
 // @public
 export interface CommandExecutor {
@@ -901,16 +872,8 @@ export interface CommandLine {
 // @public
 export type CommandMiddleware = (next: CommandExecutor["send"]) => CommandExecutor["send"];
 
-// Warning: (ae-forgotten-export) The symbol "commandNameValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const CommandName: typeof commandNameValues;
-
-// @public
-export type CommandName = (typeof CommandName)[keyof typeof CommandName];
-
-// @public
-const commandNameValues: {
+export const CommandName: {
     readonly APIKeyAdd: "apikeyadd";
     readonly APIKeyDel: "apikeydel";
     readonly APIKeyList: "apikeylist";
@@ -1093,6 +1056,9 @@ const commandNameValues: {
 };
 
 // @public
+export type CommandName = (typeof CommandName)[keyof typeof CommandName];
+
+// @public
 export interface CommandOptions {
     readonly onSent?: (() => void) | undefined;
     readonly signal?: AbortSignal | undefined;
@@ -1134,20 +1100,15 @@ export interface ConnectedEvent {
     readonly reconnected: boolean;
 }
 
-// Warning: (ae-forgotten-export) The symbol "connectionTrafficClassValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const ConnectionTrafficClass: typeof connectionTrafficClassValues;
-
-// @public
-export type ConnectionTrafficClass = (typeof ConnectionTrafficClass)[keyof typeof ConnectionTrafficClass];
-
-// @public
-const connectionTrafficClassValues: {
+export const ConnectionTrafficClass: {
     readonly Speech: "speech";
     readonly Keepalive: "keepalive";
     readonly Control: "control";
 };
+
+// @public
+export type ConnectionTrafficClass = (typeof ConnectionTrafficClass)[keyof typeof ConnectionTrafficClass];
 
 // @public
 export const consoleLogger: Logger;
@@ -1298,16 +1259,8 @@ export function editInstance(client: CommandExecutor, settings: InstanceSettings
 // @public
 export function editServer(client: CommandExecutor, settings: ServerSettings, options?: CommandOptions): Promise<void>;
 
-// Warning: (ae-forgotten-export) The symbol "errorCodeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const ErrorCode: typeof errorCodeValues;
-
-// @public
-export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
-
-// @public
-const errorCodeValues: {
+export const ErrorCode: {
     readonly OK: 0;
     readonly Undefined: 1;
     readonly NotImplemented: 2;
@@ -1514,6 +1467,9 @@ const errorCodeValues: {
 };
 
 // @public
+export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
+
+// @public
 function escape_2(s: string): string;
 export { escape_2 as escape }
 
@@ -1610,6 +1566,15 @@ export function findPermission(client: CommandExecutor, permission: Permission, 
 export function floodWaitMs(error: unknown): number | undefined;
 
 // @public
+export function fromNodeWritable(stream: {
+    write(chunk: Uint8Array, callback?: (error?: Error | null) => void): boolean;
+    once(event: "drain" | "close", listener: () => void): unknown;
+    once(event: "error", listener: (error: Error) => void): unknown;
+    off(event: "drain" | "close", listener: () => void): unknown;
+    off(event: "error", listener: (error: Error) => void): unknown;
+}): WritableStream<Uint8Array>;
+
+// @public
 export function getChannelInfo(client: CommandExecutor, cid: ChannelID, options?: CommandOptions): Promise<Channel>;
 
 // @public
@@ -1678,16 +1643,8 @@ export function getServerInfo(client: CommandExecutor, options?: CommandOptions)
 // @public
 export function getVersion(client: CommandExecutor, options?: CommandOptions): Promise<ServerVersion>;
 
-// Warning: (ae-forgotten-export) The symbol "groupAutoUpdateTypeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const GroupAutoUpdateType: typeof groupAutoUpdateTypeValues;
-
-// @public
-export type GroupAutoUpdateType = (typeof GroupAutoUpdateType)[keyof typeof GroupAutoUpdateType];
-
-// @public
-const groupAutoUpdateTypeValues: {
+export const GroupAutoUpdateType: {
     readonly ChannelGuest: 10;
     readonly ServerGuest: 15;
     readonly QueryGuest: 20;
@@ -1700,55 +1657,43 @@ const groupAutoUpdateTypeValues: {
 };
 
 // @public
+export type GroupAutoUpdateType = (typeof GroupAutoUpdateType)[keyof typeof GroupAutoUpdateType];
+
+// @public
 export interface GroupDeleteOptions extends CommandOptions {
     readonly force?: boolean | undefined;
 }
 
-// Warning: (ae-forgotten-export) The symbol "groupNameModeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const GroupNameMode: typeof groupNameModeValues;
-
-// @public
-export type GroupNameMode = (typeof GroupNameMode)[keyof typeof GroupNameMode];
-
-// @public
-const groupNameModeValues: {
+export const GroupNameMode: {
     readonly Hidden: 0;
     readonly Before: 1;
     readonly After: 2;
 };
 
-// Warning: (ae-forgotten-export) The symbol "groupTypeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const GroupType: typeof groupTypeValues;
+export type GroupNameMode = (typeof GroupNameMode)[keyof typeof GroupNameMode];
 
 // @public
-export type GroupType = (typeof GroupType)[keyof typeof GroupType];
-
-// @public
-const groupTypeValues: {
+export const GroupType: {
     readonly Template: 0;
     readonly Regular: 1;
     readonly Query: 2;
 };
 
-// Warning: (ae-forgotten-export) The symbol "hostMessageModeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const HostMessageMode: typeof hostMessageModeValues;
+export type GroupType = (typeof GroupType)[keyof typeof GroupType];
 
 // @public
-export type HostMessageMode = (typeof HostMessageMode)[keyof typeof HostMessageMode];
-
-// @public
-const hostMessageModeValues: {
+export const HostMessageMode: {
     readonly None: 0;
     readonly Log: 1;
     readonly Modal: 2;
     readonly ModalQuit: 3;
 };
+
+// @public
+export type HostMessageMode = (typeof HostMessageMode)[keyof typeof HostMessageMode];
 
 // @public
 export function iconFileName(id: IconID): string;
@@ -1906,21 +1851,16 @@ export interface Logger {
     warn(msg: string, ...args: unknown[]): void;
 }
 
-// Warning: (ae-forgotten-export) The symbol "logLevelValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const LogLevel: typeof logLevelValues;
-
-// @public
-export type LogLevel = (typeof LogLevel)[keyof typeof LogLevel];
-
-// @public
-const logLevelValues: {
+export const LogLevel: {
     readonly Error: 1;
     readonly Warning: 2;
     readonly Debug: 3;
     readonly Info: 4;
 };
+
+// @public
+export type LogLevel = (typeof LogLevel)[keyof typeof LogLevel];
 
 // @public
 export interface LogPage {
@@ -1978,16 +1918,8 @@ export interface NotificationEvent {
     readonly params: Readonly<Record<string, string>>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "notificationNameValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const NotificationName: typeof notificationNameValues;
-
-// @public
-export type NotificationName = (typeof NotificationName)[keyof typeof NotificationName];
-
-// @public
-const notificationNameValues: {
+export const NotificationName: {
     readonly APIKeyAdd: "notifyapikeyadd";
     readonly APIKeyList: "notifyapikeylist";
     readonly BanFind: "notifybanfind";
@@ -2073,6 +2005,9 @@ const notificationNameValues: {
     readonly TokenList: "notifytokenlist";
     readonly TokenUsed: "notifytokenused";
 };
+
+// @public
+export type NotificationName = (typeof NotificationName)[keyof typeof NotificationName];
 
 // @public
 export interface OfflineMessage {
@@ -2170,16 +2105,8 @@ export type PermissionLocation = {
     readonly permission: PermissionID;
 };
 
-// Warning: (ae-forgotten-export) The symbol "permissionNameValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const PermissionName: typeof permissionNameValues;
-
-// @public
-export type PermissionName = (typeof PermissionName)[keyof typeof PermissionName];
-
-// @public
-const permissionNameValues: {
+export const PermissionName: {
     readonly ServerInstanceHelpView: "b_serverinstance_help_view";
     readonly ServerInstanceInfoView: "b_serverinstance_info_view";
     readonly ServerInstanceVirtualServerList: "b_serverinstance_virtualserver_list";
@@ -2693,6 +2620,9 @@ const permissionNameValues: {
 };
 
 // @public
+export type PermissionName = (typeof PermissionName)[keyof typeof PermissionName];
+
+// @public
 export type PermissionOverviewEntry = PermissionLocation & PermissionOverviewValue;
 
 // @public
@@ -2702,22 +2632,17 @@ export interface PermissionOverviewValue {
     readonly value: number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "permissionTargetValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const PermissionTarget: typeof permissionTargetValues;
-
-// @public
-export type PermissionTarget = (typeof PermissionTarget)[keyof typeof PermissionTarget];
-
-// @public
-const permissionTargetValues: {
+export const PermissionTarget: {
     readonly ServerGroup: 0;
     readonly Client: 1;
     readonly Channel: 2;
     readonly ChannelGroup: 3;
     readonly ChannelClient: 4;
 };
+
+// @public
+export type PermissionTarget = (typeof PermissionTarget)[keyof typeof PermissionTarget];
 
 // @public
 export interface PermissionValue {
@@ -2774,30 +2699,17 @@ export type PrivilegeKeyOptions = {
     readonly customSet?: readonly CustomProperty[] | undefined;
 };
 
-// Warning: (ae-forgotten-export) The symbol "privilegeKeyTypeValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const PrivilegeKeyType: typeof privilegeKeyTypeValues;
+export const PrivilegeKeyType: {
+    readonly ServerGroup: 0;
+    readonly ChannelGroup: 1;
+};
 
 // @public
 export type PrivilegeKeyType = (typeof PrivilegeKeyType)[keyof typeof PrivilegeKeyType];
 
 // @public
-const privilegeKeyTypeValues: {
-    readonly ServerGroup: 0;
-    readonly ChannelGroup: 1;
-};
-
-// Warning: (ae-forgotten-export) The symbol "propertyNameValues" needs to be exported by the entry point index.d.ts
-//
-// @public
-export const PropertyName: typeof propertyNameValues;
-
-// @public
-export type PropertyName = (typeof PropertyName)[keyof typeof PropertyName];
-
-// @public
-const propertyNameValues: {
+export const PropertyName: {
     readonly VirtualServerUniqueIdentifier: "virtualserver_unique_identifier";
     readonly VirtualServerName: "virtualserver_name";
     readonly VirtualServerWelcomeMessage: "virtualserver_welcomemessage";
@@ -2991,6 +2903,9 @@ const propertyNameValues: {
 };
 
 // @public
+export type PropertyName = (typeof PropertyName)[keyof typeof PropertyName];
+
+// @public
 export type PropertyValue = string | number | bigint | boolean;
 
 // @public
@@ -3017,16 +2932,8 @@ export interface QueryLoginListOptions extends CommandOptions {
     readonly start?: number | undefined;
 }
 
-// Warning: (ae-forgotten-export) The symbol "reasonValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const Reason: typeof reasonValues;
-
-// @public
-export type Reason = (typeof Reason)[keyof typeof Reason];
-
-// @public
-const reasonValues: {
+export const Reason: {
     readonly None: 0;
     readonly Moved: 1;
     readonly Subscription: 2;
@@ -3040,6 +2947,9 @@ const reasonValues: {
     readonly ChannelEdit: 10;
     readonly ServerShutdown: 11;
 };
+
+// @public
+export type Reason = (typeof Reason)[keyof typeof Reason];
 
 // @public
 export interface ReconnectOptions {
@@ -3161,38 +3071,28 @@ export interface ServerEventMap {
     textMessage: TextMessageEvent;
 }
 
-// Warning: (ae-forgotten-export) The symbol "serverExtensionValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const ServerExtension: typeof serverExtensionValues;
-
-// @public
-export type ServerExtension = (typeof ServerExtension)[keyof typeof ServerExtension];
-
-// @public
-const serverExtensionValues: {
+export const ServerExtension: {
     readonly FileTime: "FILETIME";
     readonly StreamP2P: "STREAM_P2P";
     readonly S3: "s3";
 };
 
-// Warning: (ae-forgotten-export) The symbol "serverFamilyValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const ServerFamily: typeof serverFamilyValues;
+export type ServerExtension = (typeof ServerExtension)[keyof typeof ServerExtension];
+
+// @public
+export const ServerFamily: {
+    readonly TS3: "ts3";
+    readonly TS6: "ts6";
+    readonly Unknown: "unknown";
+};
 
 // @public
 export type ServerFamily = (typeof ServerFamily)[keyof typeof ServerFamily];
 
 // @public
 export function serverFamilyForVersion(version: string): ServerFamily;
-
-// @public
-const serverFamilyValues: {
-    readonly TS3: "ts3";
-    readonly TS6: "ts6";
-    readonly Unknown: "unknown";
-};
 
 // @public
 export type ServerFileTransferID = number & {
@@ -3381,25 +3281,32 @@ export interface TextMessageEvent {
     readonly targetMode: number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "textMessageTargetValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const TextMessageTarget: typeof textMessageTargetValues;
-
-// @public
-export type TextMessageTarget = (typeof TextMessageTarget)[keyof typeof TextMessageTarget];
-
-// @public
-const textMessageTargetValues: {
+export const TextMessageTarget: {
     readonly Client: 1;
     readonly Channel: 2;
     readonly Server: 3;
 };
 
 // @public
+export type TextMessageTarget = (typeof TextMessageTarget)[keyof typeof TextMessageTarget];
+
+// @public
 export type UID = string & {
     readonly __brand: "UID";
 };
+
+// @public
+export const UIDAlgorithm: {
+    readonly SHA1: "sha1";
+    readonly SHA256: "sha256";
+};
+
+// @public
+export type UIDAlgorithm = (typeof UIDAlgorithm)[keyof typeof UIDAlgorithm];
+
+// @public
+export function uidAlgorithmForVersion(version: string): UIDAlgorithm;
 
 // @public
 function unescape_2(s: string): string;
@@ -3439,22 +3346,17 @@ export interface VirtualServer {
     readonly weblistEnabled?: boolean | undefined;
 }
 
-// Warning: (ae-forgotten-export) The symbol "virtualServerStatusValues" needs to be exported by the entry point index.d.ts
-//
 // @public
-export const VirtualServerStatus: typeof virtualServerStatusValues;
-
-// @public
-export type VirtualServerStatus = (typeof VirtualServerStatus)[keyof typeof VirtualServerStatus];
-
-// @public
-const virtualServerStatusValues: {
+export const VirtualServerStatus: {
     readonly Online: "online";
     readonly Offline: "offline";
     readonly BootingUp: "booting up";
     readonly ShuttingDown: "shutting down";
     readonly OnlineVirtual: "online virtual";
 };
+
+// @public
+export type VirtualServerStatus = (typeof VirtualServerStatus)[keyof typeof VirtualServerStatus];
 
 // @public
 export interface VoiceDataEvent {

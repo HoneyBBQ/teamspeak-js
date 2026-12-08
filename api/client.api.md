@@ -40,14 +40,15 @@ import type { PokeEvent } from '@honeybbq/teamspeak';
 import { Readable } from 'node:stream';
 import type { ReconnectOptions } from '@honeybbq/teamspeak';
 import type { ServerEventMap } from '@honeybbq/teamspeak';
-import { ServerFamily } from '@honeybbq/teamspeak';
+import type { ServerFamily } from '@honeybbq/teamspeak';
 import { ServerGroup } from '@honeybbq/teamspeak';
 import { ServerGroupID } from '@honeybbq/teamspeak';
-import { ServerID } from '@honeybbq/teamspeak';
+import type { ServerID } from '@honeybbq/teamspeak';
 import type { SessionEventMap } from '@honeybbq/teamspeak';
 import { TeamspeakError } from '@honeybbq/teamspeak';
 import { TracingChannel } from 'node:diagnostics_channel';
 import { UID } from '@honeybbq/teamspeak';
+import type { UIDAlgorithm } from '@honeybbq/teamspeak';
 import { Unsubscribe } from '@honeybbq/teamspeak';
 import type { VoiceDataEvent } from '@honeybbq/teamspeak';
 import { Writable } from 'node:stream';
@@ -844,23 +845,6 @@ export function subscribeAllChannels(client: Client, options?: CommandOptions): 
 
 // @public
 export function subscribeChannel(client: Client, cid: ChannelID, options?: CommandOptions): Promise<void>;
-
-// Warning: (ae-forgotten-export) The symbol "uidAlgorithmValues" needs to be exported by the entry point index.d.ts
-//
-// @public
-export const UIDAlgorithm: typeof uidAlgorithmValues;
-
-// @public
-export type UIDAlgorithm = (typeof UIDAlgorithm)[keyof typeof UIDAlgorithm];
-
-// @public
-export function uidAlgorithmForVersion(version: string): UIDAlgorithm;
-
-// @public
-const uidAlgorithmValues: {
-    readonly SHA1: "sha1";
-    readonly SHA256: "sha256";
-};
 
 // @public
 export function uidFromPublicKey(publicKey: string, algorithm: UIDAlgorithm): UID;

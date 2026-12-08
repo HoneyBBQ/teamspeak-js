@@ -12,7 +12,7 @@
  * already pairs with its command. A server may send notifications this table
  * does not name, which is why `NotificationEvent.name` is not limited to it.
  */
-const notificationNameValues = {
+export const NotificationName = {
   /** `notifyapikeyadd`: Reply to apikeyadd: the new API key, with its id, scope and lifetime. */
   APIKeyAdd: "notifyapikeyadd",
   /** `notifyapikeylist`: Reply to apikeylist: one row per API key. */
@@ -182,10 +182,7 @@ const notificationNameValues = {
   /** `notifytokenused`: A privilege key was used, with who used it and the groups it granted. */
   TokenUsed: "notifytokenused",
 } as const;
-
-/** The notification names; see {@link NotificationName}'s entries for what each carries. */
-export const NotificationName: typeof notificationNameValues =
-  /* @__PURE__ */ Object.freeze(notificationNameValues);
+Object.freeze(NotificationName);
 
 /** A notification name a TeamSpeak 3.13 or 6 server sends. */
 export type NotificationName = (typeof NotificationName)[keyof typeof NotificationName];
