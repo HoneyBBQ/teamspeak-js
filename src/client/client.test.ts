@@ -1129,7 +1129,7 @@ describe("Client.address and Client.remoteHost", () => {
     const client = new Client(generateIdentitySync(0), "clan.example.com", "Bot", {
       socketFactory: () => socket,
       resolver: {
-        resolve: async () => [{ addr: "node4.hoster.net:10022", source: "TSDNS-SRV" }],
+        resolve: async () => [{ addr: "localhost:10022", source: "TSDNS-SRV" }],
       },
     });
 
@@ -1141,7 +1141,7 @@ describe("Client.address and Client.remoteHost", () => {
     await connecting;
 
     expect(client.address).toBe("clan.example.com");
-    expect(client.remoteHost).toBe("node4.hoster.net");
+    expect(client.remoteHost).toBe("localhost");
 
     // Dropping the connection clears remoteHost immediately.
     socket.close();
