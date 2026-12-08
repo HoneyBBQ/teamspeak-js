@@ -2,16 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 const WEBSITE_ROOT = path.resolve(import.meta.dirname, "..");
-const REPO_ROOT = path.resolve(WEBSITE_ROOT, "..");
 const OUT_DIR = path.join(WEBSITE_ROOT, "out");
-const DIST_DOCS = path.join(REPO_ROOT, "dist/docs");
 
-fs.rmSync(DIST_DOCS, { recursive: true, force: true });
-fs.cpSync(OUT_DIR, DIST_DOCS, { recursive: true });
-fs.writeFileSync(path.join(DIST_DOCS, ".nojekyll"), "", "utf8");
+fs.writeFileSync(path.join(OUT_DIR, ".nojekyll"), "", "utf8");
 
 function writeRedirect(relFile, targetRelUrl) {
-  const full = path.join(DIST_DOCS, relFile);
+  const full = path.join(OUT_DIR, relFile);
   fs.mkdirSync(path.dirname(full), { recursive: true });
   const html = `<!doctype html>
 <html lang="en">
@@ -57,5 +53,5 @@ for (const [legacyPath, targetUrl] of Object.entries(LEGACY_DOC_REDIRECTS)) {
 }
 
 console.log(
-  `Copied static Fumadocs build to dist/docs with .nojekyll and ${Object.keys(LEGACY_DOC_REDIRECTS).length} legacy redirects.`,
+  `Finalized static Fumadocs build in website/out with .nojekyll and ${Object.keys(LEGACY_DOC_REDIRECTS).length} legacy redirects.`,
 );

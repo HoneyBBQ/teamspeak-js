@@ -3,7 +3,7 @@
  * TEAMSPEAK_ADDR is set. Uploading an icon needs b_icon_manage and setting one
  * needs the fixture's query endpoint, so those skip without it.
  *
- *   source /tmp/ts3-fixture.env && pnpm vitest run src/client/avatars.integration.test.ts --reporter=verbose
+ *   source /tmp/ts3-fixture.env && pnpm vitest run --project integration test/seam/live/client/avatars.integration.test.ts --reporter=verbose
  */
 
 import { createHash } from "node:crypto";

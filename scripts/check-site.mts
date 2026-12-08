@@ -8,7 +8,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 
-const root = resolve("dist/docs");
+const root = resolve("website/out");
 const pkg = JSON.parse(readFileSync("package.json", "utf8")) as {
   name: string;
   exports: Record<string, string>;
@@ -25,7 +25,7 @@ function checkNonEmpty(relPath: string, description: string): void {
 
 checkNonEmpty("index.html", "Home page");
 if (!existsSync(resolve(root, ".nojekyll"))) {
-  problems.push("dist/docs/.nojekyll is missing (required so GitHub Pages serves _next/).");
+  problems.push("website/out/.nojekyll is missing (required so GitHub Pages serves _next/).");
 }
 checkNonEmpty("api/search.json", "Static search index");
 checkNonEmpty("llms.txt", "llms.txt index");
@@ -33,13 +33,13 @@ checkNonEmpty("llms-full.txt", "llms-full.txt corpus");
 
 const nextStatic = resolve(root, "_next/static");
 if (!existsSync(nextStatic)) {
-  problems.push("dist/docs/_next/static is missing.");
+  problems.push("website/out/_next/static is missing.");
 } else {
   const cssFiles = readdirSync(nextStatic, { recursive: true, encoding: "utf8" }).filter((f) =>
     f.endsWith(".css"),
   );
   if (cssFiles.length === 0) {
-    problems.push("No compiled CSS stylesheet found under dist/docs/_next/static.");
+    problems.push("No compiled CSS stylesheet found under website/out/_next/static.");
   }
 }
 

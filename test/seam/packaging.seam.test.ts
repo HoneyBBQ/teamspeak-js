@@ -28,6 +28,23 @@ const ALLOWED_TOP_LEVEL = new Set([
   "dist",
   "package.json",
 ]);
+const ALLOWED_DIST_EXTS = [".d.ts.map", ".d.ts", ".js.map", ".js"] as const;
+
+function isBuildSource(file: string): boolean {
+  return (
+    file.endsWith(".ts") &&
+    !file.endsWith(".test.ts") &&
+    !file.endsWith(".typetest.ts") &&
+    !file.includes("/testing/")
+  );
+}
+
+function stripDistExtension(relWithinDist: string): string | undefined {
+  for (const ext of ALLOWED_DIST_EXTS) {
+    if (relWithinDist.endsWith(ext)) return relWithinDist.slice(0, -ext.length);
+  }
+  return undefined;
+}
 
 function walkFiles(dir: string): string[] {
   const out: string[] = [];
@@ -57,7 +74,19 @@ describe(
 
     beforeAll(() => {
       workDir = mkdtempSync(join(tmpdir(), "teamspeak-packaging-seam-"));
-      runBin("pnpm", ["build"]);
+      // Plant a stale orphan artifact in dist/ before building to prove `pnpm build`
+      // wipes dist/ cleanly and never packs orphaned compiled files from prior runs.
+      const staleCanary = join(REPO_ROOT, "dist/__stale_orphan_canary__.d.ts");
+      mkdirSync(join(REPO_ROOT, "dist"), { recursive: true });
+      writeFileSync(
+        staleCanary,
+        'import type { Writable } from "node:stream";\nexport type StaleCanary = Writable;\n',
+      );
+      try {
+        runBin("pnpm", ["build"]);
+      } finally {
+        rmSync(staleCanary, { force: true });
+      }
       const packDir = join(workDir, "packs");
       mkdirSync(packDir, { recursive: true });
       runBin("pnpm", ["pack", "--pack-destination", packDir]);
@@ -73,8 +102,19 @@ describe(
       rmSync(workDir, { recursive: true, force: true });
     });
 
-    it("packs only the published whitelist (no src/, no tests, no werift)", () => {
+    it("packs only the published whitelist (no src/, no tests, no dist/docs, no orphan dist files, no werift)", () => {
       const tarList = runBin("tar", ["-tzf", tarballPath]).trim().split("\n").filter(Boolean);
+      const srcRootPrefix = `${join(REPO_ROOT, "src")}/`;
+      const expectedBuildStems = new Set(
+        walkFiles(join(REPO_ROOT, "src"))
+          .filter(isBuildSource)
+          .map((file) => file.slice(srcRootPrefix.length, -".ts".length)),
+      );
+      expect(expectedBuildStems.size).toBeGreaterThan(0);
+
+      const unexpectedDistEntries: string[] = [];
+      const packedDistJsStems = new Set<string>();
+      const packedDistDtsStems = new Set<string>();
 
       expect(tarList.length).toBeGreaterThan(0);
       for (const entry of tarList) {
@@ -83,14 +123,43 @@ describe(
         const top = rel.split("/")[0]!;
         expect(ALLOWED_TOP_LEVEL.has(top)).toBe(true);
         expect(rel).not.toMatch(/^src\//);
+        expect(rel).not.toMatch(/^dist\/docs(?:\/|$)/);
         expect(rel).not.toMatch(/\.test\./);
         expect(rel).not.toMatch(/\.typetest\./);
+
+        if (rel.startsWith("dist/")) {
+          const withinDist = rel.slice("dist/".length);
+          const stem = stripDistExtension(withinDist);
+          if (stem === undefined || !expectedBuildStems.has(stem)) {
+            unexpectedDistEntries.push(rel);
+          } else if (withinDist.endsWith(".js")) {
+            packedDistJsStems.add(stem);
+          } else if (withinDist.endsWith(".d.ts")) {
+            packedDistDtsStems.add(stem);
+          }
+        }
       }
+
+      expect(unexpectedDistEntries).toEqual([]);
+      expect([...packedDistJsStems].sort()).toEqual([...expectedBuildStems].sort());
+      expect([...packedDistDtsStems].sort()).toEqual([...expectedBuildStems].sort());
+
+      const dtsNodeStreamImports: string[] = [];
+      for (const dts of walkFiles(join(unpackedDir, "dist")).filter((f) => f.endsWith(".d.ts"))) {
+        const codeOnly = readFileSync(dts, "utf8")
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .replace(/\/\/.*$/gm, "");
+        if (/["']node:stream["']/.test(codeOnly)) {
+          dtsNodeStreamImports.push(dts.slice(unpackedDir.length + 1));
+        }
+      }
+      expect(dtsNodeStreamImports).toEqual([]);
 
       expect(existsSync(join(unpackedDir, "LICENSE"))).toBe(true);
       expect(existsSync(join(unpackedDir, "README.md"))).toBe(true);
       expect(existsSync(join(unpackedDir, "THIRD_PARTY_NOTICES.md"))).toBe(true);
       expect(existsSync(join(unpackedDir, "dist/core/index.js"))).toBe(true);
+      expect(existsSync(join(unpackedDir, "dist/docs"))).toBe(false);
       expect(existsSync(join(unpackedDir, "src"))).toBe(false);
 
       const packedPkg = JSON.parse(readFileSync(join(unpackedDir, "package.json"), "utf8")) as {
