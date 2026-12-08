@@ -7,7 +7,7 @@
  * Opt-in like the rest of the integration suite: they run when TEAMSPEAK_ADDR
  * and a query endpoint are set.
  *
- *   source ~/.cache/tslive/ts3.env && pnpm vitest run --project integration src/client/records.integration.test.ts
+ *   source ~/.cache/tslive/ts3.env && pnpm vitest run --project integration test/seam/live/client/records.integration.test.ts
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -146,7 +146,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR or query env is 
         getWatcher() ??
         strictSkip(
           ctx,
-          who.includes("TCP") ? "tcp-query-only" : "env-missing",
+          who.includes("TCP") ? "tcp-query-only" : who.includes("SSH") ? "ts6-only" : "env-missing",
           `${who} is not provisioned here`,
         );
 

@@ -857,7 +857,11 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
           if (client.serverFamily !== "ts6" || kind === "web") {
             // TS3 has no banfind, and WebQuery answers it as an unknown command.
             await expect(findBans(client, { uid })).rejects.toBeDefined();
-            strictSkip(ctx, "ts6-only", "banfind is not served here");
+            strictSkip(
+              ctx,
+              client.serverFamily !== "ts6" ? "ts6-only" : "transport-mismatch",
+              "banfind is not served here",
+            );
             return;
           }
           expect((await findBans(client, { uid })).map((ban) => ban.id)).toEqual([first]);
