@@ -1,17 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { asClientID, escape } from "@honeybbq/teamspeak";
+import { encodeRequest, getVoiceResponse } from "../core/internal.js";
 import { StreamPayloadTooLargeError } from "./errors.js";
 import {
   MAX_COMMAND_LINE_BYTES,
+  StreamCommandName,
+  StreamNotificationName,
   accessibilityToWire,
   assertFits,
   candidateJson,
+  infoRequest,
+  joinRequest,
   parseSignal,
   reasonOf,
   respondRequest,
   setupRequest,
   signalRequest,
   sourceToWire,
+  stopRequest,
   streamInfoFrom,
 } from "./wire.js";
 
@@ -58,7 +64,56 @@ describe("setupRequest", () => {
       "viewer_limit",
       "audio",
     ]);
+    expect(request.command).toBe(StreamCommandName.SetupStream);
     expect(request.params?.find(([k]) => k === "mode")?.[1]).toBe(1);
+  });
+
+  it("carries the setupstream voice ResponseSpec via withVoiceResponse", () => {
+    const request = setupRequest({
+      name: "demo",
+      source: 2,
+      bitrate: 1_500_000,
+      accessibility: 1,
+      viewerLimit: 0,
+      audio: true,
+    });
+    expect(getVoiceResponse(request)).toEqual({
+      correlated: {
+        notifications: [StreamNotificationName.StreamStarted],
+        key: "return_code",
+      },
+    });
+    expect(Object.keys(request)).toEqual(["command", "params"]);
+  });
+});
+
+describe("infoRequest and other stream requests", () => {
+  it("builds requeststreaminfo without attaching a voice ResponseSpec", () => {
+    const request = infoRequest(asClientID(7));
+    expect(request).toEqual({
+      command: StreamCommandName.RequestStreamInfo,
+      params: [["clid", asClientID(7)]],
+    });
+    // Discovery consumes every notifystreaminfo via the notification stream;
+    // requeststreaminfo intentionally carries no ResponseSpec.
+    expect(getVoiceResponse(request)).toBeUndefined();
+  });
+
+  it("uses StreamCommandName for every stream request", () => {
+    expect(joinRequest("id", asClientID(2), "hi", false).command).toBe(
+      StreamCommandName.JoinStreamRequest,
+    );
+    expect(respondRequest("id", asClientID(2), "", "sdp", true).command).toBe(
+      StreamCommandName.RespondJoinStreamRequest,
+    );
+    expect(signalRequest("id", asClientID(2), "{}").command).toBe(
+      StreamCommandName.StreamSignaling,
+    );
+    expect(stopRequest("id", 0).command).toBe(StreamCommandName.StopStream);
+    expect(getVoiceResponse(joinRequest("id", asClientID(2), "hi", false))).toBeUndefined();
+    expect(getVoiceResponse(respondRequest("id", asClientID(2), "", "sdp", true))).toBeUndefined();
+    expect(getVoiceResponse(signalRequest("id", asClientID(2), "{}"))).toBeUndefined();
+    expect(getVoiceResponse(stopRequest("id", 0))).toBeUndefined();
   });
 });
 
@@ -233,6 +288,60 @@ describe("assertFits", () => {
     expect(() =>
       assertFits(respondRequest("id", asClientID(2), "", "日".repeat(3100), true)),
     ).toThrow(StreamPayloadTooLargeError);
+  });
+
+  it("checks exact UTF-8 byte boundaries including multi-byte Unicode", () => {
+    const base = respondRequest("id", asClientID(2), "", "", true);
+    const baseBytes = new TextEncoder().encode(encodeRequest(base, (p) => p)).byteLength;
+    const exactRemaining = MAX_COMMAND_LINE_BYTES - baseBytes;
+
+    // Exact ASCII limit passes; one byte over fails with the exact byte count.
+    expect(() => assertFits(line(exactRemaining))).not.toThrow();
+    try {
+      assertFits(line(exactRemaining + 1));
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(StreamPayloadTooLargeError);
+      expect((error as StreamPayloadTooLargeError).size).toBe(MAX_COMMAND_LINE_BYTES + 1);
+    }
+
+    // 2-byte ("é"), 3-byte ("日"), and 4-byte surrogate pair ("😀") UTF-8 sequences.
+    const twoByteCount = Math.floor(exactRemaining / 2);
+    expect(() =>
+      assertFits(respondRequest("id", asClientID(2), "", "é".repeat(twoByteCount), true)),
+    ).not.toThrow();
+    try {
+      assertFits(respondRequest("id", asClientID(2), "", "é".repeat(twoByteCount + 1), true));
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(StreamPayloadTooLargeError);
+      expect((error as StreamPayloadTooLargeError).size).toBe(baseBytes + (twoByteCount + 1) * 2);
+    }
+
+    const fourByteCount = Math.floor(exactRemaining / 4);
+    expect(() =>
+      assertFits(respondRequest("id", asClientID(2), "", "😀".repeat(fourByteCount), true)),
+    ).not.toThrow();
+    try {
+      assertFits(respondRequest("id", asClientID(2), "", "😀".repeat(fourByteCount + 1), true));
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(StreamPayloadTooLargeError);
+      expect((error as StreamPayloadTooLargeError).size).toBe(baseBytes + (fourByteCount + 1) * 4);
+    }
+
+    // Mixed escaping (" " -> "\\s", 2 bytes) + 3-byte ("日") + 4-byte ("😀") matches TextEncoder exactly.
+    const mixed = "日😀 ".repeat(1020);
+    const mixedReq = respondRequest("id", asClientID(2), "", mixed, true);
+    const expectedBytes = baseBytes + 1020 * (3 + 4 + 2);
+    expect(expectedBytes).toBeGreaterThan(MAX_COMMAND_LINE_BYTES);
+    try {
+      assertFits(mixedReq);
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(StreamPayloadTooLargeError);
+      expect((error as StreamPayloadTooLargeError).size).toBe(expectedBytes);
+    }
   });
 });
 

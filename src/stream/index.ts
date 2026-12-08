@@ -75,3 +75,4 @@ export {
   StreamTransport,
   StreamWarningCode,
 } from "./types.js";
+export { StreamCommandName, StreamNotificationName } from "./wire.js";

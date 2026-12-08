@@ -62,8 +62,14 @@ export interface StreamsClient extends CommandExecutor {
 
 // ---- Values -----------------------------------------------------------------
 
-/** The values of the table below, before freezing. */
-const streamSourceValues = {
+/**
+ * What a stream shows. The server stores any number, so a stream from a client
+ * that sends another value reports it as the number.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export const StreamSource = {
   /** `0` on the wire: no source named. */
   None: "none",
   /** `1` on the wire: a camera. */
@@ -75,15 +81,7 @@ const streamSourceValues = {
   /** `4` on the wire. */
   Session: "session",
 } as const;
-/**
- * What a stream shows. The server stores any number, so a stream from a client
- * that sends another value reports it as the number.
- *
- * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
- * change in a minor release.
- */
-export const StreamSource: typeof streamSourceValues =
-  /* @__PURE__ */ Object.freeze(streamSourceValues);
+Object.freeze(StreamSource);
 /**
  * One of {@link StreamSource}. May gain members in a minor release: a
  * `switch` over it needs a default case.
@@ -93,8 +91,14 @@ export const StreamSource: typeof streamSourceValues =
  */
 export type StreamSource = (typeof StreamSource)[keyof typeof StreamSource];
 
-/** The values of the table below, before freezing. */
-const streamAccessibilityValues = {
+/**
+ * Who a stream says may watch it. Only the publisher enforces it: the server
+ * relays every request. A value outside the four is reported as the number.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export const StreamAccessibility = {
   /** `0` on the wire. */
   None: "none",
   /** `1` on the wire: anyone. What `publish` sends unless told otherwise. */
@@ -104,15 +108,7 @@ const streamAccessibilityValues = {
   /** `3` on the wire. */
   Private: "private",
 } as const;
-/**
- * Who a stream says may watch it. Only the publisher enforces it: the server
- * relays every request. A value outside the four is reported as the number.
- *
- * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
- * change in a minor release.
- */
-export const StreamAccessibility: typeof streamAccessibilityValues =
-  /* @__PURE__ */ Object.freeze(streamAccessibilityValues);
+Object.freeze(StreamAccessibility);
 /**
  * One of {@link StreamAccessibility}. May gain members in a minor release: a
  * `switch` over it needs a default case.
@@ -122,11 +118,6 @@ export const StreamAccessibility: typeof streamAccessibilityValues =
  */
 export type StreamAccessibility = (typeof StreamAccessibility)[keyof typeof StreamAccessibility];
 
-/** The values of the table below, before freezing. */
-const streamTransportValues = {
-  /** From the publisher to each viewer directly. */
-  P2P: "p2p",
-} as const;
 /**
  * How a stream's media travels: `"p2p"`, from the publisher to each viewer
  * directly, is the one mode this SDK publishes and watches. A server may
@@ -136,8 +127,11 @@ const streamTransportValues = {
  * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
  * change in a minor release.
  */
-export const StreamTransport: typeof streamTransportValues =
-  /* @__PURE__ */ Object.freeze(streamTransportValues);
+export const StreamTransport = {
+  /** From the publisher to each viewer directly. */
+  P2P: "p2p",
+} as const;
+Object.freeze(StreamTransport);
 /**
  * One of {@link StreamTransport}. May gain members in a minor release: a
  * `switch` over it needs a default case.
@@ -224,8 +218,13 @@ export interface RawSignal {
 
 // ---- Peers ------------------------------------------------------------------
 
-/** The values of the table below, before freezing. */
-const peerCloseCauseValues = {
+/**
+ * Why a peer closed.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export const PeerCloseCause = {
   /** Its own `close()`. */
   Closed: "closed",
   /** The other end leaving. */
@@ -237,14 +236,7 @@ const peerCloseCauseValues = {
   /** `Streams.dispose()`. */
   Disposed: "disposed",
 } as const;
-/**
- * Why a peer closed.
- *
- * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
- * change in a minor release.
- */
-export const PeerCloseCause: typeof peerCloseCauseValues =
-  /* @__PURE__ */ Object.freeze(peerCloseCauseValues);
+Object.freeze(PeerCloseCause);
 /**
  * One of {@link PeerCloseCause}. May gain members in a minor release: a
  * `switch` over it needs a default case.
@@ -288,8 +280,15 @@ export interface PeerEvents {
   closed: PeerClosed;
 }
 
-/** The values of the table below, before freezing. */
-const peerEventNameValues = {
+/**
+ * The names of the events `Peer.on()` takes, as constants.
+ * `on(PeerEventName.Offer, ...)` and `on("offer", ...)` are the same call,
+ * and both give the listener the same payload type.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export const PeerEventName = {
   /** A renegotiation offer from the publisher: an SDP. */
   Offer: "offer",
   /** The viewer's SDP answer. */
@@ -301,16 +300,7 @@ const peerEventNameValues = {
   /** The peer closing. */
   Closed: "closed",
 } as const;
-/**
- * The names of the events `Peer.on()` takes, as constants.
- * `on(PeerEventName.Offer, ...)` and `on("offer", ...)` are the same call,
- * and both give the listener the same payload type.
- *
- * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
- * change in a minor release.
- */
-export const PeerEventName: typeof peerEventNameValues =
-  /* @__PURE__ */ Object.freeze(peerEventNameValues);
+Object.freeze(PeerEventName);
 /**
  * One of {@link PeerEventName}, and so a key of {@link PeerEvents}.
  * May gain members in a minor release: a `switch` over it needs a default
@@ -411,8 +401,13 @@ export interface ViewerIdentity {
   readonly nickname: string | undefined;
 }
 
-/** The values of the table below, before freezing. */
-const joinRequestStateValues = {
+/**
+ * Where a join request stands.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export const JoinRequestState = {
   /** Not yet accepted or denied. */
   Pending: "pending",
   /** Accepted. */
@@ -426,14 +421,7 @@ const joinRequestStateValues = {
   /** The stream stopped. */
   Ended: "ended",
 } as const;
-/**
- * Where a join request stands.
- *
- * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
- * change in a minor release.
- */
-export const JoinRequestState: typeof joinRequestStateValues =
-  /* @__PURE__ */ Object.freeze(joinRequestStateValues);
+Object.freeze(JoinRequestState);
 /**
  * One of {@link JoinRequestState}. May gain members in a minor release: a
  * `switch` over it needs a default case.
@@ -443,21 +431,19 @@ export const JoinRequestState: typeof joinRequestStateValues =
  */
 export type JoinRequestState = (typeof JoinRequestState)[keyof typeof JoinRequestState];
 
-/** The values of the table below, before freezing. */
-const joinRequestCloseCauseValues = {
-  /** The viewer took it back or left view. */
-  Withdrawn: "withdrawn",
-  /** The stream ended first. */
-  Ended: "ended",
-} as const;
 /**
  * Why a request stopped waiting for an answer.
  *
  * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
  * change in a minor release.
  */
-export const JoinRequestCloseCause: typeof joinRequestCloseCauseValues =
-  /* @__PURE__ */ Object.freeze(joinRequestCloseCauseValues);
+export const JoinRequestCloseCause = {
+  /** The viewer took it back or left view. */
+  Withdrawn: "withdrawn",
+  /** The stream ended first. */
+  Ended: "ended",
+} as const;
+Object.freeze(JoinRequestCloseCause);
 /**
  * One of {@link JoinRequestCloseCause}. May gain members in a minor release: a
  * `switch` over it needs a default case.
@@ -496,14 +482,6 @@ export interface JoinRequestEvents {
   closed: JoinRequestClosed;
 }
 
-/** The values of the table below, before freezing. */
-const joinRequestEventNameValues = {
-  /**
-   * A request nobody had answered closing: the viewer withdrew it or left
-   * view, or the stream ended.
-   */
-  Closed: "closed",
-} as const;
 /**
  * The names of the events `JoinRequest.on()` takes, as constants.
  * `on(JoinRequestEventName.Closed, ...)` and `on("closed", ...)` are the same call,
@@ -512,8 +490,14 @@ const joinRequestEventNameValues = {
  * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
  * change in a minor release.
  */
-export const JoinRequestEventName: typeof joinRequestEventNameValues =
-  /* @__PURE__ */ Object.freeze(joinRequestEventNameValues);
+export const JoinRequestEventName = {
+  /**
+   * A request nobody had answered closing: the viewer withdrew it or left
+   * view, or the stream ended.
+   */
+  Closed: "closed",
+} as const;
+Object.freeze(JoinRequestEventName);
 /**
  * One of {@link JoinRequestEventName}, and so a key of {@link JoinRequestEvents}.
  * May gain members in a minor release: a `switch` over it needs a default
@@ -611,8 +595,13 @@ export interface JoinRequest {
   deny(options?: JoinDenyOptions): Promise<void>;
 }
 
-/** The values of the table below, before freezing. */
-const streamEndCauseValues = {
+/**
+ * Why a published stream ended.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export const StreamEndCause = {
   /** `stop()`. */
   Stopped: "stopped",
   /** The server's `notifystreamstopped`. */
@@ -627,14 +616,7 @@ const streamEndCauseValues = {
   /** `Streams.dispose()`. */
   Disposed: "disposed",
 } as const;
-/**
- * Why a published stream ended.
- *
- * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
- * change in a minor release.
- */
-export const StreamEndCause: typeof streamEndCauseValues =
-  /* @__PURE__ */ Object.freeze(streamEndCauseValues);
+Object.freeze(StreamEndCause);
 /**
  * One of {@link StreamEndCause}. May gain members in a minor release: a
  * `switch` over it needs a default case.
@@ -675,13 +657,6 @@ export interface PublishedStreamEvents {
   ended: StreamEnded;
 }
 
-/** The values of the table below, before freezing. */
-const publishedStreamEventNameValues = {
-  /** A client asking to watch. */
-  Request: "request",
-  /** The stream ending. */
-  Ended: "ended",
-} as const;
 /**
  * The names of the events `PublishedStream.on()` takes, as constants.
  * `on(PublishedStreamEventName.Request, ...)` and `on("request", ...)` are the same call,
@@ -690,8 +665,13 @@ const publishedStreamEventNameValues = {
  * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
  * change in a minor release.
  */
-export const PublishedStreamEventName: typeof publishedStreamEventNameValues =
-  /* @__PURE__ */ Object.freeze(publishedStreamEventNameValues);
+export const PublishedStreamEventName = {
+  /** A client asking to watch. */
+  Request: "request",
+  /** The stream ending. */
+  Ended: "ended",
+} as const;
+Object.freeze(PublishedStreamEventName);
 /**
  * One of {@link PublishedStreamEventName}, and so a key of {@link PublishedStreamEvents}.
  * May gain members in a minor release: a `switch` over it needs a default
@@ -847,19 +827,17 @@ export interface StreamViewerEvent {
   readonly clientId: ClientID;
 }
 
-/** The values of the table below, before freezing. */
-const streamWarningCodeValues = {
-  /** An SDP offer with no `m=audio` section. */
-  OfferWithoutAudio: "offer-without-audio",
-} as const;
 /**
  * Why `Streams` warns.
  *
  * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
  * change in a minor release.
  */
-export const StreamWarningCode: typeof streamWarningCodeValues =
-  /* @__PURE__ */ Object.freeze(streamWarningCodeValues);
+export const StreamWarningCode = {
+  /** An SDP offer with no `m=audio` section. */
+  OfferWithoutAudio: "offer-without-audio",
+} as const;
+Object.freeze(StreamWarningCode);
 /**
  * One of {@link StreamWarningCode}. May gain members in a minor release: a
  * `switch` over it needs a default case.
@@ -916,8 +894,15 @@ export interface StreamsEventMap {
   warning: StreamWarning;
 }
 
-/** The values of the table below, before freezing. */
-const streamsEventNameValues = {
+/**
+ * The names of the events `Streams.on()` takes, as constants.
+ * `on(StreamsEventName.Started, ...)` and `on("started", ...)` are the same call,
+ * and both give the listener the same payload type.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export const StreamsEventName = {
   /**
    * A stream becoming known: it started while this client could see it, or
    * discovery found it.
@@ -939,16 +924,7 @@ const streamsEventNameValues = {
    */
   Warning: "warning",
 } as const;
-/**
- * The names of the events `Streams.on()` takes, as constants.
- * `on(StreamsEventName.Started, ...)` and `on("started", ...)` are the same call,
- * and both give the listener the same payload type.
- *
- * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
- * change in a minor release.
- */
-export const StreamsEventName: typeof streamsEventNameValues =
-  /* @__PURE__ */ Object.freeze(streamsEventNameValues);
+Object.freeze(StreamsEventName);
 /**
  * One of {@link StreamsEventName}, and so a key of {@link StreamsEventMap}.
  * May gain members in a minor release: a `switch` over it needs a default

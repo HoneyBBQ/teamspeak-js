@@ -5,7 +5,8 @@
 
 import { asClientID } from "@honeybbq/teamspeak";
 import type { ClientID, CommandRequest } from "@honeybbq/teamspeak";
-import { encodeRequest, parseUint16 } from "../core/internal.js";
+import { encodeRequest, parseUint16, withVoiceResponse } from "../core/internal.js";
+import type { ResponseSpec } from "../core/internal.js";
 import { StreamPayloadTooLargeError } from "./errors.js";
 import type {
   IceCandidate,
@@ -29,6 +30,79 @@ import type {
  * drop.
  */
 export const MAX_COMMAND_LINE_BYTES = 9_150;
+
+// ---- Protocol names ---------------------------------------------------------
+
+/**
+ * The names of the TeamSpeak 6 stream commands, for matching
+ * `CommandRequest.command` in command middleware or sending a raw line.
+ *
+ * Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export const StreamCommandName = {
+  /** `joinstreamrequest`: Asks the owner of a stream to let this client watch it, or, with `is_remove=1`, says it stops watching. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
+  JoinStreamRequest: "joinstreamrequest",
+  /** `requeststreaminfo`: Asks for the streams a client has running, each answered with a `notifystreaminfo`. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
+  RequestStreamInfo: "requeststreaminfo",
+  /** `respondjoinstreamrequest`: The stream owner's answer to a join request: accepts with the SDP offer, or denies. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
+  RespondJoinStreamRequest: "respondjoinstreamrequest",
+  /** `setupstream`: Starts a stream and announces it to the channel with a `notifystreamstarted`. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
+  SetupStream: "setupstream",
+  /** `stopstream`: Stops a stream. The server does not check who asks. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
+  StopStream: "stopstream",
+  /** `streamsignaling`: Relays a signalling message, a JSON string, between the owner of a stream and a viewer it accepted. Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak. */
+  StreamSignaling: "streamsignaling",
+} as const;
+Object.freeze(StreamCommandName);
+/**
+ * One of {@link StreamCommandName}. May gain members in a minor release: a
+ * `switch` over it needs a default case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export type StreamCommandName = (typeof StreamCommandName)[keyof typeof StreamCommandName];
+
+/**
+ * The names of the TeamSpeak 6 stream notifications, for matching
+ * `NotificationEvent.name` on the `notification` event.
+ *
+ * Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export const StreamNotificationName = {
+  /** `notifyjoinstreamrequest`: A client asks to watch this client's stream, or, with `is_remove=1`, stops watching it. Sent to the stream's owner only. TeamSpeak 6 only. */
+  JoinStreamRequest: "notifyjoinstreamrequest",
+  /** `notifyrespondjoinstreamrequest`: The stream owner's answer to this client's join request: `decision` 1 with the SDP `offer`, or 0. TeamSpeak 6 only. */
+  RespondJoinStreamRequest: "notifyrespondjoinstreamrequest",
+  /** `notifystreamclientjoined`: The stream owner accepted a viewer. Sent to the owner, the stream's other participants and the idle clients of the owner's channel. TeamSpeak 6 only. */
+  StreamClientJoined: "notifystreamclientjoined",
+  /** `notifystreamclientleft`: A viewer left a stream, or its connection ended. Sent to the owner and the accepted viewers, the one that left included. TeamSpeak 6 only. */
+  StreamClientLeft: "notifystreamclientleft",
+  /** `notifystreaminfo`: Reply to requeststreaminfo: one per stream the client runs, or one without an `id` when it runs none. TeamSpeak 6 only. */
+  StreamInfo: "notifystreaminfo",
+  /** `notifystreamsignaling`: A signalling message from the other end of a stream, a JSON string. TeamSpeak 6 only. */
+  StreamSignaling: "notifystreamsignaling",
+  /** `notifystreamstarted`: A client started a stream; sent to the clients of its channel, itself included. TeamSpeak 6 only. */
+  StreamStarted: "notifystreamstarted",
+  /** `notifystreamstopped`: A stream ended, with a numeric `reason`. Sent to the clients of the owner's channel and the stream's participants, not to the client that stopped it. TeamSpeak 6 only. */
+  StreamStopped: "notifystreamstopped",
+} as const;
+Object.freeze(StreamNotificationName);
+/**
+ * One of {@link StreamNotificationName}. May gain members in a minor release:
+ * a `switch` over it needs a default case.
+ *
+ * @experimental Part of the `@honeybbq/teamspeak/stream` entry, which may
+ * change in a minor release.
+ */
+export type StreamNotificationName =
+  (typeof StreamNotificationName)[keyof typeof StreamNotificationName];
 
 // ---- Value tables -----------------------------------------------------------
 
@@ -67,6 +141,22 @@ function transportFromWire(n: number): StreamTransport | number {
 
 // ---- Commands ---------------------------------------------------------------
 
+/**
+ * Response correlation for `setupstream`: announced to every client in the
+ * channel, the stream's own copy included; only the publisher's carries the
+ * `return_code`, and it arrives ahead of the `error` (measured on TeamSpeak 6
+ * 6.0.0-beta13.1: 500 of 500), which the match does not depend on. Streams
+ * with the same name cannot be told apart any other way.
+ */
+const SETUP_STREAM_RESPONSE: ResponseSpec = {
+  correlated: {
+    notifications: [StreamNotificationName.StreamStarted],
+    key: "return_code",
+  },
+};
+
+const utf8Encoder = new TextEncoder();
+
 /** `setupstream`: all seven parameters, because the server refuses a command without any. */
 export function setupRequest(p: {
   name: string;
@@ -76,19 +166,22 @@ export function setupRequest(p: {
   viewerLimit: number;
   audio: boolean;
 }): CommandRequest {
-  return {
-    command: "setupstream",
-    params: [
-      ["name", p.name],
-      ["type", p.source],
-      ["bitrate", p.bitrate],
-      ["accessibility", p.accessibility],
-      // Peer to peer: the only mode the server allows an ordinary client.
-      ["mode", 1],
-      ["viewer_limit", p.viewerLimit],
-      ["audio", p.audio],
-    ],
-  };
+  return withVoiceResponse(
+    {
+      command: StreamCommandName.SetupStream,
+      params: [
+        ["name", p.name],
+        ["type", p.source],
+        ["bitrate", p.bitrate],
+        ["accessibility", p.accessibility],
+        // Peer to peer: the only mode the server allows an ordinary client.
+        ["mode", 1],
+        ["viewer_limit", p.viewerLimit],
+        ["audio", p.audio],
+      ],
+    },
+    SETUP_STREAM_RESPONSE,
+  );
 }
 
 /** `joinstreamrequest`: ask to watch, or with `remove` stop watching. */
@@ -99,7 +192,7 @@ export function joinRequest(
   remove: boolean,
 ): CommandRequest {
   return {
-    command: "joinstreamrequest",
+    command: StreamCommandName.JoinStreamRequest,
     params: [
       ["id", id],
       ["clid", streamer],
@@ -118,7 +211,7 @@ export function respondRequest(
   accept: boolean,
 ): CommandRequest {
   return {
-    command: "respondjoinstreamrequest",
+    command: StreamCommandName.RespondJoinStreamRequest,
     params: [
       ["id", id],
       ["clid", viewer],
@@ -132,7 +225,7 @@ export function respondRequest(
 /** `streamsignaling`: relay a JSON text to the other end of a stream. */
 export function signalRequest(id: string, peer: ClientID, json: string): CommandRequest {
   return {
-    command: "streamsignaling",
+    command: StreamCommandName.StreamSignaling,
     params: [
       ["id", id],
       ["clid", peer],
@@ -144,7 +237,7 @@ export function signalRequest(id: string, peer: ClientID, json: string): Command
 /** `stopstream`. */
 export function stopRequest(id: string, reason: number): CommandRequest {
   return {
-    command: "stopstream",
+    command: StreamCommandName.StopStream,
     params: [
       ["id", id],
       ["reason", reason],
@@ -154,7 +247,7 @@ export function stopRequest(id: string, reason: number): CommandRequest {
 
 /** `requeststreaminfo`. */
 export function infoRequest(clid: ClientID): CommandRequest {
-  return { command: "requeststreaminfo", params: [["clid", clid]] };
+  return { command: StreamCommandName.RequestStreamInfo, params: [["clid", clid]] };
 }
 
 /**
@@ -162,7 +255,7 @@ export function infoRequest(clid: ClientID): CommandRequest {
  * the server takes. The line is measured as it will be sent: escaped, in UTF-8.
  */
 export function assertFits(request: CommandRequest): void {
-  const size = Buffer.byteLength(encodeRequest(request, (password) => password));
+  const size = utf8Encoder.encode(encodeRequest(request, (password) => password)).byteLength;
   if (size > MAX_COMMAND_LINE_BYTES) {
     throw new StreamPayloadTooLargeError(request.command, size, MAX_COMMAND_LINE_BYTES);
   }
