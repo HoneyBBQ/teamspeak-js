@@ -52,8 +52,9 @@ export interface ReconnectOptions {
     | undefined;
   /**
    * Decide whether a given failure is worth retrying. Returning false stops the
-   * loop. Each client provides its own default; the voice client's is
-   * `defaultShouldRetry` in `@honeybbq/teamspeak/client`.
+   * loop. Each client provides its own default: `defaultClientShouldRetry` in
+   * `@honeybbq/teamspeak/client` for the voice client, and
+   * `defaultQueryShouldRetry` in `@honeybbq/teamspeak/query` for ServerQuery.
    */
   readonly shouldRetry?: ((error: Error, attempt: number) => boolean) | undefined;
 }
