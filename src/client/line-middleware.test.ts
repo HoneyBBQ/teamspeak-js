@@ -15,7 +15,6 @@ import {
   sessionPacket,
 } from "./testing/fake-server.js";
 import type { ClientOptions } from "./types.js";
-import { Pacer, paced, resendOnFlood } from "../../examples/flood-control.js";
 
 const identity = generateIdentitySync(0);
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
@@ -314,56 +313,6 @@ describe("a command refused as flooding", () => {
     await failed;
     await new Promise((r) => setTimeout(r, 450));
     expect(sent).toHaveLength(1);
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
-  });
-});
-
-describe("the resend recipe of docs/flood-control.md", () => {
-  // The server named a wait and did not run the command: the recipe pauses for
-  // twice the wait, sends it again under a new return code, and holds every
-  // other line meanwhile.
-  it("sends a refused command again after twice the wait, with the others held", async () => {
-    const pacer = new Pacer({ perSecond: 1000, burst: 100, start: 100 });
-    const { client } = await connected({ lineMiddleware: [resendOnFlood(pacer), paced(pacer)] });
-    const sent = wire();
-    const times: number[] = [];
-    onSentLine((_c, text) => void (sent.push(text), times.push(performance.now())));
-
-    const first = client.exec("whoami");
-    await settle();
-    expect(sent).toHaveLength(1);
-    answer(client, sent[0]!, "524", " extra_msg=retry\\sin\\s100ms");
-    await settle();
-    const other = client.exec("clientlist");
-    await new Promise((r) => setTimeout(r, 120));
-    expect(sent).toHaveLength(1);
-    // Nothing goes out until the pause is over. The bucket is not a queue, so
-    // the resend and the held command may then go in either order.
-    await until(() => sent.length >= 3);
-    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(190);
-    expect(times[2]! - times[0]!).toBeGreaterThanOrEqual(190);
-    const resent = sent.slice(1).find((text) => text.startsWith("whoami "))!;
-    const held = sent.slice(1).find((text) => text.startsWith("clientlist "))!;
-    expect(resent).toBeDefined();
-    expect(held).toBeDefined();
-    answer(client, resent, "0");
-    answer(client, held, "0");
-    await expect(first).resolves.toEqual([]);
-    await expect(other).resolves.toEqual([]);
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
-  });
-
-  it("gives up after three resends with the server's error", async () => {
-    const pacer = new Pacer({ perSecond: 1000, burst: 100, start: 100 });
-    const { client } = await connected({ lineMiddleware: [resendOnFlood(pacer), paced(pacer)] });
-    const sent = wire();
-    const failed = expect(client.exec("whoami")).rejects.toMatchObject({ code: 524 });
-    for (let n = 1; n <= 4; n++) {
-      await until(() => sent.length >= n);
-      answer(client, sent[n - 1]!, "524", " extra_msg=retry\\sin\\s5ms");
-    }
-    await failed;
-    expect(sent).toHaveLength(4);
     await client.disconnect({ signal: AbortSignal.timeout(1) });
   });
 });

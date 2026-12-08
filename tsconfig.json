@@ -1,7 +1,10 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "outDir": "dist"
+    "outDir": "dist",
+    "paths": {
+      "werift": ["./test/seam/node_modules/werift/lib/webrtc/src/index.d.ts"]
+    }
   },
   "include": ["src", "examples"]
 }

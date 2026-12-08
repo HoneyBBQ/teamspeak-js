@@ -1,0 +1,11 @@
+{
+  "name": "@honeybbq/teamspeak-seam",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@honeybbq/teamspeak": "workspace:*"
+  },
+  "devDependencies": {
+    "werift": "^0.29.1"
+  }
+}
