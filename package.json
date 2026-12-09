@@ -182,7 +182,7 @@
     "@types/ssh2": "^1.15.6",
     "@vitest/coverage-v8": "5.1.2",
     "fast-check": "^4.11.0",
-    "oxfmt": "^0.80.0",
+    "oxfmt": "^0.81.0",
     "oxlint": "^1.95.0",
     "oxlint-tsgolint": "^7.0.2008",
     "publint": "^0.3.25",
