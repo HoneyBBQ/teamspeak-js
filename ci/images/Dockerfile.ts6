@@ -4,4 +4,4 @@
 # updates the digest whenever `latest` moves. Switch back to a version tag
 # once TS6 drops the `-beta` suffix; scripts/ci-image.sh hands the reference
 # to the workflow.
-FROM teamspeaksystems/teamspeak6-server:latest@sha256:324c5a1e6d22e12b78f4342f7dbe215edcf4ca2fda6205c25ffb504e81463bc4
+FROM teamspeaksystems/teamspeak6-server:latest@sha256:2014c2c6798e71c05ba8bcd500e39f337b7da851df1e411d67054bc198518064
