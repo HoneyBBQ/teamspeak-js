@@ -19,15 +19,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import {
   CommandTimeoutError,
-  GroupType,
   ServerError,
   addChannelPermission,
-  addPrivilegeKey,
   asChannelID,
   createChannel,
   deleteChannel,
   iconIDOf,
-  listServerGroups,
   permissionByName,
   ServerExtension,
 } from "@honeybbq/teamspeak";
@@ -56,15 +53,18 @@ import {
   uploadS3Icon,
 } from "@honeybbq/teamspeak/file/s3";
 import { QueryClient, webQuery } from "@honeybbq/teamspeak/query";
-import { Client } from "@honeybbq/teamspeak/client";
-import { generateIdentitySync } from "@honeybbq/teamspeak/client";
-import type { EventMap } from "@honeybbq/teamspeak/client";
+import type { Client } from "@honeybbq/teamspeak/client";
+import {
+  VOICE_ADDR as ADDR,
+  connectVoice,
+  makePrivilegeKeyForGroup,
+  nextEvent,
+  sleep,
+} from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
 const S3_ADDR = process.env["TEAMSPEAK_S3_ADDR"];
-const ADDR = process.env["TEAMSPEAK_ADDR"];
 const RUN = Date.now().toString(36).slice(-5);
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** Trust the S3 lab storage CA for this test file's process. */
 function trustLab(): void {
@@ -77,36 +77,13 @@ function trustLab(): void {
   }
 }
 
-async function connect(
-  addr: string,
-  serverPassword: string,
-  nickname: string,
-  privilegeKey = "",
-): Promise<Client> {
-  const client = new Client(generateIdentitySync(8), addr, nickname, {
-    serverPassword,
+const connectS3 = (nickname: string, privilegeKey = ""): Promise<Client> =>
+  connectVoice(`${nickname}-${RUN}`, {
+    addr: S3_ADDR!,
+    serverPassword: process.env["TEAMSPEAK_S3_SERVER_PASSWORD"] ?? "",
+    defaultChannel: "",
     privilegeKey,
   });
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await client.connect({ signal: AbortSignal.timeout(10_000) });
-      break;
-    } catch (error) {
-      if (attempt === 3) throw error;
-      await sleep(2_000);
-    }
-  }
-  await client.view.whenReady({ signal: AbortSignal.timeout(10_000) });
-  return client;
-}
-
-const connectS3 = (nickname: string, privilegeKey = ""): Promise<Client> =>
-  connect(
-    S3_ADDR!,
-    process.env["TEAMSPEAK_S3_SERVER_PASSWORD"] ?? "",
-    `${nickname}-${RUN}`,
-    privilegeKey,
-  );
 
 /** An administrator over a lab's WebQuery. */
 async function labAdmin(prefix: string): Promise<QueryClient> {
@@ -122,31 +99,8 @@ async function labAdmin(prefix: string): Promise<QueryClient> {
 }
 
 /** A key that puts the client using it in the Server Admin group. */
-async function serverAdminKey(query: QueryClient): Promise<string> {
-  const group = (await listServerGroups(query)).find(
-    (g) => g.type === GroupType.Regular && /server admin/i.test(g.name),
-  )!;
-  return addPrivilegeKey(query, { serverGroupID: group.id, description: `s3-${RUN}` });
-}
-
-function nextEvent<K extends keyof EventMap>(
-  client: Client,
-  name: K,
-  match: (payload: EventMap[K]) => boolean,
-): Promise<EventMap[K]> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      off();
-      reject(new Error(`no ${name} event arrived`));
-    }, 8_000);
-    const off = (client.on as (n: K, l: (p: EventMap[K]) => void) => () => void)(name, (p) => {
-      if (!match(p)) return;
-      clearTimeout(timer);
-      off();
-      resolve(p);
-    });
-  });
-}
+const serverAdminKey = (query: QueryClient): Promise<string> =>
+  makePrivilegeKeyForGroup(query, /server admin/i, `s3-${RUN}`);
 
 const paths = async (client: Client, cid: ChannelID): Promise<string[]> =>
   (await listS3Files(client, cid)).map((entry) => entry.path);
@@ -673,11 +627,7 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     let client: Client;
 
     beforeAll(async () => {
-      client = await connect(
-        ADDR!,
-        process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "",
-        `ts-js-nos3-${RUN}`,
-      );
+      client = await connectVoice(`ts-js-nos3-${RUN}`, { defaultChannel: "" });
     });
 
     afterAll(async () => {

@@ -1,8 +1,11 @@
 /**
- * What the live ServerQuery suites share: the environment the fixture writes,
- * one connected client per transport, and a voice client to stand in as the
- * other party. The suites that use it live under `test/seam/live/` and run
- * when `scripts/ts3-fixture.sh` has provisioned a server.
+ * Shared fixture environment, connection helpers, event/polling primitives,
+ * and `LiveSession` lifecycle management for `test/seam/live/` suites.
+ *
+ * Every live suite reads its `TEAMSPEAK_*` environment variables and opens
+ * voice or ServerQuery connections through this module so transport detection
+ * (`KINDS`), SSH host-key probing, retries, and `view.whenReady()` stay
+ * consistent across the entire integration matrix.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -20,7 +23,13 @@ import {
   type ClientDBID,
   type CommandExecutor,
 } from "@honeybbq/teamspeak";
-import { Client, generateIdentitySync } from "@honeybbq/teamspeak/client";
+import {
+  Client,
+  generateIdentitySync,
+  type ClientOptions,
+  type EventMap,
+  type Identity,
+} from "@honeybbq/teamspeak/client";
 import {
   QueryClient,
   connectSsh,
@@ -33,23 +42,34 @@ import {
 } from "@honeybbq/teamspeak/query";
 
 export const VOICE_ADDR: string | undefined = process.env["TEAMSPEAK_ADDR"];
+export const NO_VOICE: boolean = VOICE_ADDR === undefined;
 export const DEFAULT_CHANNEL: string = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
+export const DEFAULT_CHANNEL_PASSWORD: string =
+  process.env["TEAMSPEAK_DEFAULT_CHANNEL_PASSWORD"] ?? "";
 export const SERVER_PASSWORD: string = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
+export const SERVER_HAS_PASSWORD: boolean = process.env["TEAMSPEAK_SERVER_HAS_PASSWORD"] === "1";
+export const PASSWORD_CHANNEL: string = process.env["TEAMSPEAK_PASSWORD_CHANNEL"] ?? "";
+export const PASSWORD_CHANNEL_PASSWORD: string =
+  process.env["TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD"] ?? "";
 export const SERVER_FAMILY: string = process.env["TEAMSPEAK_QUERY_FAMILY"] ?? "";
 
-const QUERY_KIND = process.env["TEAMSPEAK_QUERY_KIND"];
-const QUERY_HOST = process.env["TEAMSPEAK_QUERY_HOST"] ?? "";
-const QUERY_PORT = Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011");
-const QUERY_URL = process.env["TEAMSPEAK_QUERY_URL"] ?? "";
-const QUERY_API_KEY = process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "";
+export const QUERY_KIND: string | undefined = process.env["TEAMSPEAK_QUERY_KIND"];
+export const QUERY_HOST: string = process.env["TEAMSPEAK_QUERY_HOST"] ?? "";
+export const QUERY_PORT: number = Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011");
+export const QUERY_URL: string = process.env["TEAMSPEAK_QUERY_URL"] ?? "";
+export const QUERY_API_KEY: string = process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "";
 export const LOGIN_NAME: string = process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "";
 export const LOGIN_PASSWORD: string = process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "";
+export const HAS_ADMIN_QUERY: boolean = QUERY_KIND === "tcp" || QUERY_KIND === "web";
 
-const SSH_PORT = Number(process.env["TEAMSPEAK_QUERY_SSH_PORT"] ?? "0");
-const SSH_HOST = process.env["TEAMSPEAK_QUERY_SSH_HOST"] ?? QUERY_HOST;
-const SSH_USER = process.env["TEAMSPEAK_QUERY_SSH_USER"] ?? "";
-const SSH_PASSWORD = process.env["TEAMSPEAK_QUERY_SSH_PASSWORD"] ?? "";
-const SSH_KNOWN_HOSTS = process.env["TEAMSPEAK_QUERY_SSH_KNOWN_HOSTS"] ?? "";
+export const SSH_PORT: number = Number(process.env["TEAMSPEAK_QUERY_SSH_PORT"] ?? "0");
+export const SSH_HOST: string =
+  process.env["TEAMSPEAK_QUERY_SSH_HOST"] ?? (QUERY_HOST || "127.0.0.1");
+export const SSH_USER: string = process.env["TEAMSPEAK_QUERY_SSH_USER"] ?? "";
+export const SSH_PASSWORD: string = process.env["TEAMSPEAK_QUERY_SSH_PASSWORD"] ?? "";
+export const SSH_KNOWN_HOSTS: string = process.env["TEAMSPEAK_QUERY_SSH_KNOWN_HOSTS"] ?? "";
+/** True where the server accepts guest ServerQuery logins (TS6 beta13+, not TS3). */
+export const QUERY_GUEST: boolean = process.env["TEAMSPEAK_QUERY_GUEST"] === "1";
 
 export type Kind = "tcp" | "web" | "ssh";
 
@@ -94,6 +114,32 @@ export function pauseAfterSshTests(): void {
 export const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Poll `condition` until true or `timeoutMs` expires, returning whether it held. */
+export async function pollUntil(
+  condition: () => boolean,
+  timeoutMs: number = 5_000,
+  intervalMs: number = 15,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) return false;
+    await sleep(intervalMs);
+  }
+  return true;
+}
+
+/** Poll `condition` until true; reject with a message naming `label` if `timeoutMs` expires. */
+export async function eventually(
+  label: string,
+  condition: () => boolean,
+  timeoutMs: number = EVENT_TIMEOUT_MS,
+  intervalMs: number = 20,
+): Promise<void> {
+  if (!(await pollUntil(condition, timeoutMs, intervalMs))) {
+    throw new Error(`timed out waiting for ${label}`);
+  }
+}
+
 /** Reject rather than hang when something expected never arrives. */
 export function withTimeout<T>(
   promise: Promise<T>,
@@ -107,6 +153,30 @@ export function withTimeout<T>(
   ]);
 }
 
+/** Resolve with the first `name` event on `client` accepted by `match`; reject after `timeoutMs`. */
+export function nextEvent<K extends keyof EventMap>(
+  client: Client,
+  name: K,
+  match: (payload: EventMap[K]) => boolean = () => true,
+  timeoutMs: number = 8_000,
+): Promise<EventMap[K]> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      off();
+      reject(new Error(`no ${name} event arrived`));
+    }, timeoutMs);
+    const off = (client.on as (n: K, l: (p: EventMap[K]) => void) => () => void)(
+      name,
+      (payload) => {
+        if (!match(payload)) return;
+        clearTimeout(timer);
+        off();
+        resolve(payload);
+      },
+    );
+  });
+}
+
 /** A name no earlier run used, for what a test creates on the shared server. */
 export function stamp(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
@@ -117,23 +187,69 @@ export const EVENTS: { readonly categories: readonly QueryEventCategory[] } = {
   categories: ["server", "channel", "textserver", "textchannel", "textprivate"],
 };
 
+/** Format one `known_hosts` entry for the provisioned SSH ServerQuery endpoint. */
+export function knownHostsLine(key: Pick<SshHostKey, "keyType" | "key">): string {
+  return `[${SSH_HOST}]:${SSH_PORT} ${key.keyType} ${Buffer.from(key.key).toString("base64")}\n`;
+}
+
+let cachedSshKey: Promise<SshHostKey> | undefined;
+
+/**
+ * Ask the SSH server for its key once per process; the check runs before the
+ * login, so a refusing probe sends no credentials.
+ */
+export function probeSshKey(): Promise<SshHostKey> {
+  cachedSshKey ??= (async () => {
+    let presented: SshHostKey | undefined;
+    await connectSsh({
+      host: SSH_HOST,
+      port: SSH_PORT,
+      username: SSH_USER,
+      password: SSH_PASSWORD,
+      hostKey: (key) => {
+        presented = key;
+        throw new Error("recorded, and not trusted yet");
+      },
+    }).catch(() => {});
+    if (presented === undefined) {
+      throw new Error(`the server at ${SSH_HOST}:${SSH_PORT} sent no key`);
+    }
+    return presented;
+  })();
+  return cachedSshKey;
+}
+
+/**
+ * Return `TEAMSPEAK_QUERY_SSH_KNOWN_HOSTS` when configured, or probe the server's
+ * host key and write a temporary `known_hosts` file inside `scratchDir`.
+ */
+export async function ensureKnownHosts(scratchDir: string): Promise<string> {
+  if (SSH_KNOWN_HOSTS !== "") return SSH_KNOWN_HOSTS;
+  const key = await probeSshKey();
+  const path = join(scratchDir, "known_hosts");
+  writeFileSync(path, knownHostsLine(key));
+  return path;
+}
+
 /** The options for one transport kind; `knownHosts` is the file SSH verifies against. */
 export function optionsFor(
   kind: Kind,
   knownHosts: string,
   nickname: string = "ts-js-live",
+  events: { readonly categories: readonly QueryEventCategory[] } | false = EVENTS,
 ): QueryClientOptions {
+  const withEvents = events === false ? {} : { events };
   switch (kind) {
     case "tcp":
       return {
         transport: tcpQuery({
-          host: QUERY_HOST,
+          host: QUERY_HOST || "127.0.0.1",
           port: QUERY_PORT,
           login: { name: LOGIN_NAME, password: LOGIN_PASSWORD },
         }),
         server: { id: 1 },
         nickname,
-        events: EVENTS,
+        ...withEvents,
       };
     case "web":
       return {
@@ -151,14 +267,33 @@ export function optionsFor(
         }),
         server: { id: 1 },
         nickname,
-        events: EVENTS,
+        ...withEvents,
       };
     default:
       throw new TypeError(`unknown query transport ${String(kind)}`);
   }
 }
 
-/** Connect, trying again when the query flood limit refuses an address that arrived too fast. */
+/** Options for the fixture's primary administrator query transport (`web` on TS6, `tcp` on TS3). */
+export function adminQueryOptions(nickname: string = "ts-js-admin"): QueryClientOptions {
+  if (QUERY_KIND === "web") {
+    return {
+      transport: webQuery({ url: QUERY_URL, apiKey: QUERY_API_KEY }),
+      server: { id: 1 },
+    };
+  }
+  return {
+    transport: tcpQuery({
+      host: QUERY_HOST || "127.0.0.1",
+      port: QUERY_PORT,
+      login: { name: LOGIN_NAME, password: LOGIN_PASSWORD },
+    }),
+    server: { id: 1 },
+    nickname,
+  };
+}
+
+/** Connect a `QueryClient`, retrying when transient flood/startup refusals occur. */
 export async function connectWithRetries(client: QueryClient): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -172,13 +307,93 @@ export async function connectWithRetries(client: QueryClient): Promise<void> {
   }
 }
 
+/** Open and connect an administrator `QueryClient` over the fixture's primary transport. */
+export async function openAdminQuery(nickname: string = "ts-js-admin"): Promise<QueryClient> {
+  const client = new QueryClient(adminQueryOptions(nickname));
+  await connectWithRetries(client);
+  return client;
+}
+
+/** Mint a privilege key for the first regular server group matching `groupName`. */
+export async function makePrivilegeKeyForGroup(
+  admin: CommandExecutor,
+  groupName: RegExp,
+  description: string,
+): Promise<string> {
+  const group = (await listServerGroups(admin)).find(
+    (g) => g.type === GroupType.Regular && groupName.test(g.name),
+  );
+  if (group === undefined) {
+    throw new Error(`no server group matches ${String(groupName)}`);
+  }
+  return addPrivilegeKey(admin, { serverGroupID: group.id, description });
+}
+
+export interface ConnectVoiceOptions extends Partial<ClientOptions> {
+  readonly addr?: string;
+  readonly identity?: Identity;
+  readonly admin?: CommandExecutor;
+  readonly groupName?: RegExp;
+  /** Wait for `client.view.whenReady()` after connecting (default: true). */
+  readonly waitForView?: boolean;
+  /** Runs on the constructed `Client` before `connect()` (e.g. to attach event listeners). */
+  readonly setup?: (client: Client) => void;
+}
+
+/**
+ * Connect a live voice client with retries and `view.whenReady()` readiness.
+ * Optionally mints a privilege key for `groupName` via `admin`.
+ */
+export async function connectVoice(
+  nickname: string,
+  options: ConnectVoiceOptions = {},
+): Promise<Client> {
+  const {
+    addr = VOICE_ADDR!,
+    identity = generateIdentitySync(8),
+    admin,
+    groupName,
+    waitForView = true,
+    setup,
+    ...clientOpts
+  } = options;
+
+  let privilegeKey = clientOpts.privilegeKey ?? "";
+  if (privilegeKey === "" && admin !== undefined && groupName !== undefined) {
+    privilegeKey = await makePrivilegeKeyForGroup(admin, groupName, nickname);
+  }
+
+  const client = new Client(identity, addr, nickname, {
+    serverPassword: SERVER_PASSWORD,
+    defaultChannel: DEFAULT_CHANNEL,
+    ...clientOpts,
+    privilegeKey,
+  });
+  setup?.(client);
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await client.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
+      break;
+    } catch (error) {
+      if (attempt === CONNECT_ATTEMPTS) throw error;
+      await sleep(RETRY_DELAY_MS);
+    }
+  }
+  if (waitForView) {
+    await client.view.whenReady({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
+  }
+  return client;
+}
+
 /**
  * One connected client per transport, and what the suite that made them has
- * to tidy up.
+ * to tidy up. Creates its scratch directory lazily on `open()` so skipped
+ * suites never touch the filesystem.
  */
 export class LiveSession {
   readonly clients: Map<Kind, QueryClient> = new Map<Kind, QueryClient>();
-  readonly #scratch = mkdtempSync(join(tmpdir(), "query-live-"));
+  #scratch: string | undefined;
   #knownHosts = "";
   readonly #voices: Client[] = [];
 
@@ -187,25 +402,32 @@ export class LiveSession {
     return this.#knownHosts;
   }
 
+  #scratchDir(): string {
+    this.#scratch ??= mkdtempSync(join(tmpdir(), "query-live-"));
+    return this.#scratch;
+  }
+
   /** Probe the SSH host key once, then connect one client per transport, or per `kinds` when given. */
-  async open(kinds: readonly Kind[] = KINDS): Promise<void> {
+  async open(
+    kinds: readonly Kind[] = KINDS,
+    events: { readonly categories: readonly QueryEventCategory[] } | false = EVENTS,
+  ): Promise<void> {
     if (kinds.includes("ssh")) {
-      if (SSH_KNOWN_HOSTS !== "") {
-        this.#knownHosts = SSH_KNOWN_HOSTS;
-      } else {
-        const key = await probeSshKey();
-        this.#knownHosts = join(this.#scratch, "recorded");
-        writeFileSync(
-          this.#knownHosts,
-          `[${SSH_HOST}]:${SSH_PORT} ${key.keyType} ${Buffer.from(key.key).toString("base64")}\n`,
-        );
-      }
+      this.#knownHosts = await ensureKnownHosts(this.#scratchDir());
     }
     for (const kind of kinds) {
-      const client = new QueryClient(optionsFor(kind, this.#knownHosts));
+      const client = new QueryClient(optionsFor(kind, this.#knownHosts, "ts-js-live", events));
       await connectWithRetries(client);
       this.clients.set(kind, client);
     }
+  }
+
+  /** Ensure SSH `known_hosts` is resolved (when SSH is provisioned) without opening all transports. */
+  async ensureKnownHosts(): Promise<string> {
+    if (this.#knownHosts === "" && SSH_PORT > 0) {
+      this.#knownHosts = await ensureKnownHosts(this.#scratchDir());
+    }
+    return this.#knownHosts;
   }
 
   /** A fresh client of one kind, which the caller disconnects. */
@@ -213,8 +435,10 @@ export class LiveSession {
     kind: Kind,
     nickname: string,
     selectServer: boolean = true,
+    events: { readonly categories: readonly QueryEventCategory[] } | false = EVENTS,
   ): Promise<QueryClient> {
-    const options = optionsFor(kind, this.#knownHosts, nickname);
+    if (kind === "ssh") await this.ensureKnownHosts();
+    const options = optionsFor(kind, this.#knownHosts, nickname, events);
     const client = new QueryClient(
       selectServer || kind !== "web" ? options : { ...options, server: undefined },
     );
@@ -231,36 +455,12 @@ export class LiveSession {
     nickname: string,
     options: { admin?: CommandExecutor; groupName?: RegExp; channel?: string } = {},
   ): Promise<Client> {
-    let privilegeKey = "";
-    if (options.admin !== undefined && options.groupName !== undefined) {
-      const group = (await listServerGroups(options.admin)).find(
-        (g) => g.type === GroupType.Regular && options.groupName!.test(g.name),
-      );
-      if (group === undefined)
-        throw new Error(`no server group matches ${String(options.groupName)}`);
-      privilegeKey = await addPrivilegeKey(options.admin, {
-        serverGroupID: group.id,
-        description: nickname,
-      });
-    }
-    const client = new Client(generateIdentitySync(8), VOICE_ADDR!, nickname, {
-      serverPassword: SERVER_PASSWORD,
+    const client = await connectVoice(nickname, {
+      ...(options.admin === undefined ? {} : { admin: options.admin }),
+      ...(options.groupName === undefined ? {} : { groupName: options.groupName }),
       defaultChannel: options.channel ?? DEFAULT_CHANNEL,
-      privilegeKey,
     });
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await client.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
-        break;
-      } catch (error) {
-        if (attempt === CONNECT_ATTEMPTS) throw error;
-        await sleep(RETRY_DELAY_MS);
-      }
-    }
     this.#voices.push(client);
-    // Antiflood counts connects, and a client that has only just arrived is
-    // not yet known to the others.
-    await sleep(1_100);
     return client;
   }
 
@@ -296,25 +496,12 @@ export class LiveSession {
   }
 
   async close(): Promise<void> {
-    for (const voice of this.#voices) await voice.disconnect().catch(() => {});
+    for (const voice of this.#voices.splice(0)) await voice.disconnect().catch(() => {});
     for (const client of this.clients.values()) await client.disconnect().catch(() => {});
-    rmSync(this.#scratch, { recursive: true, force: true });
+    this.clients.clear();
+    if (this.#scratch !== undefined) {
+      rmSync(this.#scratch, { recursive: true, force: true });
+      this.#scratch = undefined;
+    }
   }
-}
-
-/** Ask the SSH server for its key; the check runs before the login, so a refusing probe sends nothing. */
-async function probeSshKey(): Promise<SshHostKey> {
-  let presented: SshHostKey | undefined;
-  await connectSsh({
-    host: SSH_HOST,
-    port: SSH_PORT,
-    username: SSH_USER,
-    password: SSH_PASSWORD,
-    hostKey: (key) => {
-      presented = key;
-      throw new Error("recorded, and not trusted yet");
-    },
-  }).catch(() => {});
-  if (presented === undefined) throw new Error(`the server at ${SSH_HOST}:${SSH_PORT} sent no key`);
-  return presented;
 }

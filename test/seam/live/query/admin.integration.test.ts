@@ -67,6 +67,7 @@ import {
 import type { Client } from "@honeybbq/teamspeak/client";
 import type { QueryClient } from "@honeybbq/teamspeak/query";
 import {
+  DEFAULT_CHANNEL,
   KINDS,
   LiveSession,
   SKIP,
@@ -366,9 +367,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
         const port = Number(info[PropertyName.VirtualServerPort]);
         expect(await getServerIDByPort(admin(), port)).toBe((await whoAmI(admin())).serverID);
 
-        const alpha = (await listChannels(admin())).find(
-          (c) => c.name === process.env["TEAMSPEAK_DEFAULT_CHANNEL"],
-        );
+        const alpha = (await listChannels(admin())).find((c) => c.name === DEFAULT_CHANNEL);
         expect(await findChannels(admin(), alpha!.name)).toContainEqual({
           id: alpha!.id,
           name: alpha!.name,

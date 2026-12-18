@@ -18,7 +18,14 @@ function sshString(bytes: Buffer): Buffer {
   return Buffer.concat([uint32(bytes.length), bytes]);
 }
 
-/** A fresh Ed25519 key pair for a test SSH server or a known_hosts entry. */
+/**
+ * A fresh Ed25519 key pair for a test SSH server or a known_hosts entry.
+ *
+ * Why `node:crypto` instead of `ssh2`'s `utils.generateKeyPairSync`: that helper
+ * strips every leading zero byte from the raw public key while removing the BIT
+ * STRING padding byte, writing a 31-byte key (~1 in 256) that `utils.parseKey`
+ * then rejects as "Malformed OpenSSH private key".
+ */
 export function newSshKeyPair(): TestSshKeyPair {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const publicRaw = Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url");

@@ -30,17 +30,22 @@ import type {
   CommandExecutor,
   ServerEventMap,
 } from "@honeybbq/teamspeak";
-import { Client, generateIdentitySync, subscribeChannel } from "@honeybbq/teamspeak/client";
+import { subscribeChannel, type Client } from "@honeybbq/teamspeak/client";
 import type { QueryClient } from "@honeybbq/teamspeak/query";
-import { KINDS, LiveSession, SKIP as NO_QUERY, type Kind } from "../../helpers/live.js";
+import {
+  EVENT_TIMEOUT_MS as EVENT_MS,
+  KINDS,
+  LiveSession,
+  QUERY_KIND,
+  SERVER_FAMILY,
+  SKIP,
+  connectVoice,
+  pollUntil,
+  type Kind,
+} from "../../helpers/live.js";
 import { shouldSkip, strictSkip } from "../../strict-skip.js";
 
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
-const SKIP = !ADDR || NO_QUERY;
 const RUN = Date.now().toString(36).slice(-5);
-const EVENT_MS = 10_000;
 
 async function makeChannel(q: CommandExecutor, name: string): Promise<ChannelID> {
   try {
@@ -93,36 +98,23 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR or query env is 
     let room: ChannelID;
     const made: ChannelID[] = [];
 
-    const connectVoice = async (nickname: string): Promise<Client> => {
-      const client = new Client(generateIdentitySync(8), ADDR!, nickname, {
-        serverPassword: SERVER_PASSWORD,
-        defaultChannel: DEFAULT_CHANNEL,
-      });
-      await client.connect({ signal: AbortSignal.timeout(15_000) });
-      return client;
-    };
-
     beforeAll(async () => {
       observer = await connectVoice(`ts-js-rs-obs-${RUN}`);
       subject = await connectVoice(`ts-js-rs-sub-${RUN}`);
       subjectID = asClientID(subject.clientID);
       // The fixture's own transport does the admin work; on TS6 SSH too, since
       // it delivers notifications over SSH and not WebQuery.
-      const own: Kind = process.env["TEAMSPEAK_QUERY_KIND"] === "web" ? "web" : "tcp";
+      const own: Kind = QUERY_KIND === "web" ? "web" : "tcp";
       await session.open([
         own,
-        ...(process.env["TEAMSPEAK_QUERY_FAMILY"] === "ts6" && KINDS.includes("ssh")
-          ? (["ssh"] as const)
-          : []),
+        ...(SERVER_FAMILY === "ts6" && KINDS.includes("ssh") ? (["ssh"] as const) : []),
       ]);
       admin = session.first();
       room = await makeChannel(admin, `rs-room-${RUN}`);
       made.push(room);
       await subscribeChannel(observer, room);
       // The observer knows the subject once it has seen it enter.
-      for (let i = 0; i < 50 && observer.view.client(subjectID) === undefined; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+      await pollUntil(() => observer.view.client(subjectID) !== undefined, 5_000, 100);
       home = observer.view.client(subjectID)!.channelID;
     }, 60_000);
 

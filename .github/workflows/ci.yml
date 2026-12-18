@@ -148,6 +148,14 @@ jobs:
             website/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir website install --frozen-lockfile
+      - name: Cache Next.js build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: website/.next/cache
+          key: nextjs-${{ runner.os }}-${{ hashFiles('website/pnpm-lock.yaml') }}-${{ hashFiles('website/app/**', 'website/components/**', 'website/lib/**', 'website/next.config.mjs', 'docs/**') }}
+          restore-keys: |
+            nextjs-${{ runner.os }}-${{ hashFiles('website/pnpm-lock.yaml') }}-
+            nextjs-${{ runner.os }}-
       - run: pnpm build
       # Lint what npm would receive, not the workspace: the published
       # package.json is rewritten by publishConfig, and workspace:* by pack.
@@ -170,7 +178,9 @@ jobs:
       # declarations and the record disagree, so a change to the API cannot
       # land without showing up in the commit that makes it. To accept a
       # deliberate change: pnpm api:report
-      - run: pnpm api:check
+      # (`pnpm build` already ran above, so invoke the checker directly.)
+      - name: Check public API reports
+        run: pnpm exec node scripts/api-check.mts
       # A client version that was exported can be in use: a pull request may
       # add entries, never remove one.
       - name: Check no client version was removed
@@ -203,38 +213,58 @@ jobs:
           pnpm exec publint --strict "$tarball"
           pnpm exec attw --profile esm-only "$tarball"
 
-  # The server images are pinned by digest in ci/images, where Dependabot keeps
-  # them current. A job's `services` are started before its steps, so before
-  # any checkout: this job reads the references and the integration job takes
-  # them as its inputs.
-  images:
-    name: Container images
+  # Resolves pinned container image digests from ci/images, computes the
+  # deterministic shard matrix from scripts/integration-shards.mts, and decides
+  # fail-closed whether live integration shards and the 300s idle-timeout check
+  # need to run for this event and diff. A job's `services` start before its
+  # steps, so these outputs feed the integration matrix jobs below.
+  prepare:
+    name: Prepare integration plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      ts3: ${{ steps.refs.outputs.ts3 }}
-      ts6: ${{ steps.refs.outputs.ts6 }}
+      ts3: ${{ steps.plan.outputs.ts3 }}
+      ts6: ${{ steps.plan.outputs.ts6 }}
+      shards: ${{ steps.plan.outputs.shards }}
+      run_integration: ${{ steps.plan.outputs.run_integration }}
+      run_idle: ${{ steps.plan.outputs.run_idle }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - id: refs
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - id: plan
+        env:
+          GITHUB_BEFORE: ${{ github.event.before }}
         run: |
-          echo "ts3=$(./scripts/ci-image.sh ts3)" >> "$GITHUB_OUTPUT"
-          echo "ts6=$(./scripts/ci-image.sh ts6)" >> "$GITHUB_OUTPUT"
+          {
+            echo "ts3=$(./scripts/ci-image.sh ts3)"
+            echo "ts6=$(./scripts/ci-image.sh ts6)"
+            echo "shards=$(node scripts/integration-shards.mts matrix)"
+          } >> "$GITHUB_OUTPUT"
+          node scripts/ci-changes.mts
 
-  # Both supported server generations, because they differ in ways that only
-  # show up live: TS6 hashes client uids with SHA-256 where TS3 uses SHA-1.
-  integration:
-    name: Integration (${{ matrix.server.name }})
-    needs: images
+  # Both supported server generations, sharded across isolated runners from
+  # scripts/integration-shards.mts. Only the shard containing s3.integration.test.ts
+  # starts the RustFS S3 lab, only the shard containing web.https.integration.test.ts
+  # starts the HTTPS WebQuery front, and only one shard runs the destructive
+  # instance suite at the end.
+  integration-shards:
+    name: Integration (${{ matrix.server.name }} / ${{ matrix.shard.name }})
+    needs: prepare
+    if: needs.prepare.outputs.run_integration == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        shard: ${{ fromJson(needs.prepare.outputs.shards) }}
         server:
           - name: TS3
             family: ts3
-            image: ${{ needs.images.outputs.ts3 }}
+            image: ${{ needs.prepare.outputs.ts3 }}
             # TS3 serves raw ServerQuery on 10011, and SSH and WebQuery once the
             # service below lists them in query_protocols. With a raw port the
             # fixture provisions over it and creates the WebQuery api key
@@ -247,7 +277,7 @@ jobs:
             query_guest: ""
           - name: TS6
             family: ts6
-            image: ${{ needs.images.outputs.ts6 }}
+            image: ${{ needs.prepare.outputs.ts6 }}
             # TS6 dropped raw ServerQuery for HTTP, so the fixture talks
             # WebQuery here — the same commands over a different transport.
             query_host: ""
@@ -299,9 +329,25 @@ jobs:
         run: |
           for port in ${{ matrix.server.query_port }} ${{ matrix.server.query_ssh_port }}; do
             for i in $(seq 1 60); do
-              if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
-                echo "ServerQuery port $port answered after ${i}s"
-                continue 2
+              if [ "$port" = "10080" ]; then
+                if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$port/1/version" || true)" != 000 ]; then
+                  echo "ServerQuery port $port answered after ${i}s"
+                  continue 2
+                fi
+              else
+                if node --input-type=module -e '
+                  import { createConnection } from "node:net";
+                  const port = Number(process.argv[1]);
+                  const s = createConnection({ host: "127.0.0.1", port });
+                  s.setTimeout(2_000, () => { s.destroy(); process.exit(1); });
+                  if (port === 10022) s.once("connect", () => s.write("SSH-2.0-ready\r\n"));
+                  s.once("data", () => { s.destroy(); process.exit(0); });
+                  s.once("error", () => process.exit(1));
+                  s.once("close", () => process.exit(1));
+                ' "$port" 2>/dev/null; then
+                  echo "ServerQuery port $port answered after ${i}s"
+                  continue 2
+                fi
               fi
               sleep 1
             done
@@ -316,7 +362,6 @@ jobs:
           # Outside the checkout, so the fixture leaves the working tree clean.
           TS3_FIXTURE_ENV: ${{ runner.temp }}/ts3-fixture.env
         run: |
-          sudo apt-get install -y netcat-openbsd >/dev/null
           TS3_QUERY_HOST='${{ matrix.server.query_host }}' \
           TS3_QUERY_HTTP='${{ matrix.server.query_http }}' \
           TS3_QUERY_PORT='${{ matrix.server.query_port }}' \
@@ -326,15 +371,10 @@ jobs:
           TS3_QUERY_GUEST='${{ matrix.server.query_guest }}' \
           ./scripts/ts3-fixture.sh
       # WebQuery over HTTPS, with a certificate from a CA made for this run
-      # that only the HTTPS tests are told to trust. TS6 serves HTTPS itself,
-      # but a service container cannot be given files the job writes, so a
-      # second TS6 server is started here with the certificate. It also serves
-      # plain HTTP, only so the fixture can relax its query flood limit, which
-      # would otherwise ban the runner after a handful of connections. TS3 has
-      # no HTTPS WebQuery, so nginx terminates TLS in front of the service's
-      # plain HTTP one, the very server the fixture provisioned. Both append
-      # what the tests need to the fixture's file.
+      # that only the HTTPS tests are told to trust. Started only on the shard
+      # that runs web.https.integration.test.ts.
       - name: Serve WebQuery over HTTPS
+        if: ${{ matrix.shard.needs_https }}
         env:
           TS3_FIXTURE_ENV: ${{ runner.temp }}/ts3-fixture.env
           TLS_DIR: ${{ runner.temp }}/webquery-tls
@@ -398,14 +438,10 @@ jobs:
             echo "export TEAMSPEAK_QUERY_HTTPS_URL=https://127.0.0.1:10443"
             echo "export TEAMSPEAK_QUERY_HTTPS_CA=$TLS_DIR/ca.pem"
           } >> "$TS3_FIXTURE_ENV"
-      # TeamSpeak 6 S3 file transfer needs an S3-compatible storage, a TLS front
-      # for it and a CA the server trusts, none of which a service container
-      # can be started with, so scripts/s3-lab.sh starts a second TS6 server
-      # with all three and appends TEAMSPEAK_S3_* to the fixture's file. The
-      # server signs URLs for teamspeak.s3.localhost, which the tests on the
-      # runner must reach, so the name is pointed at the runner first.
+      # TeamSpeak 6 S3 file transfer lab: started only on TS6 and only on the
+      # shard that runs s3.integration.test.ts.
       - name: Serve S3 file transfer
-        if: ${{ matrix.server.name == 'TS6' }}
+        if: ${{ matrix.server.name == 'TS6' && matrix.shard.needs_s3 }}
         env:
           TS3_FIXTURE_ENV: ${{ runner.temp }}/ts3-fixture.env
           TS6_IMAGE: ${{ matrix.server.image }}
@@ -414,13 +450,10 @@ jobs:
           ./scripts/s3-lab.sh "$RUNNER_TEMP/s3-lab"
       # Live suites live in the private workspace package `test/seam/live/`.
       # TEAMSPEAK_CI_STRICT=1 activates `test/seam/strict-skip.ts`: each matrix
-      # leg declares an explicit allowlist of legitimately skipped categories
-      # (e.g. TS3 allows skipping S3/stream suites; TS6 allows skipping raw TCP
-      # 10011 and TS3-only quirks), and any unexpected skip or missing fixture
-      # variable throws instead of silently skipping.
-      - name: Run integration tests
+      # leg declares an explicit allowlist of legitimately skipped categories,
+      # and any unexpected skip or missing fixture variable throws.
+      - name: Run integration shard
         env:
-          # Where the fixture wrote its environment file.
           TS3_FIXTURE_ENV: ${{ runner.temp }}/ts3-fixture.env
           TEAMSPEAK_CI_STRICT: "1"
           TEAMSPEAK_SERVER_FAMILY: ${{ matrix.server.family }}
@@ -428,16 +461,15 @@ jobs:
           set -a
           . "$TS3_FIXTURE_ENV"
           set +a
-          pnpm test:integration --coverage --coverage.reportsDirectory=coverage-integration
-      # The instance tests (`test/seam/live/query/instance.integration.test.ts`)
-      # stop and delete virtual servers, edit the instance, reset every
-      # permission and finally stop the server process, so they run alone, after
-      # everything above that needs the server, and the stop is the last test of
-      # the last file. The job's server is thrown away with the job, which is
-      # what makes that allowed. They run even when the step above failed, so
-      # one broken test does not hide these.
+          mapfile -t shard_files < <(node scripts/integration-shards.mts files '${{ matrix.shard.name }}')
+          pnpm vitest run --project integration --reporter=verbose \
+            --coverage --coverage.reportsDirectory=coverage-integration \
+            "${shard_files[@]}"
+      # The destructive instance suite stops/deletes virtual servers, resets
+      # permissions, and stops the server process; it runs alone at the end of
+      # the designated shard even when the step above failed.
       - name: Run instance tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard.run_instance }}
         env:
           TS3_FIXTURE_ENV: ${{ runner.temp }}/ts3-fixture.env
           TEAMSPEAK_CI_STRICT: "1"
@@ -447,13 +479,166 @@ jobs:
           . "$TS3_FIXTURE_ENV"
           set +a
           pnpm test:integration:instance --coverage --coverage.reportsDirectory=coverage-instance
-      # One upload per leg, flagged by server generation. Codecov merges it
-      # with the unit upload for the same commit.
+      # Codecov merges multiple shard uploads for the same commit and flag.
       - name: Upload coverage to Codecov
         if: ${{ !cancelled() }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage-integration/lcov.info,./coverage-instance/lcov.info
-          flags: integration-${{ matrix.server.name == 'TS3' && 'ts3' || 'ts6' }}
+          files: ${{ matrix.shard.run_instance && './coverage-integration/lcov.info,./coverage-instance/lcov.info' || './coverage-integration/lcov.info' }}
+          flags: integration-${{ matrix.server.family }}
           fail_ci_if_error: false
+
+  # 300-second ServerQuery idle-timeout contract verification, isolated in its
+  # own parallel job so it never blocks the fast integration shards. Runs on
+  # every release/nightly run and on PRs/pushes touching query code, server
+  # images, dependencies, or the CI harness.
+  integration-idle:
+    name: Integration (${{ matrix.server.name }} / idle)
+    needs: prepare
+    if: needs.prepare.outputs.run_idle == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        server:
+          - name: TS3
+            family: ts3
+            image: ${{ needs.prepare.outputs.ts3 }}
+            query_host: 127.0.0.1
+            query_http: 127.0.0.1:10080
+            query_port: 10011
+            query_ssh_port: 10022
+            query_guest: ""
+          - name: TS6
+            family: ts6
+            image: ${{ needs.prepare.outputs.ts6 }}
+            query_host: ""
+            query_http: 127.0.0.1:10080
+            query_port: 10080
+            query_ssh_port: 10022
+            query_guest: "1"
+    services:
+      teamspeak:
+        image: ${{ matrix.server.image }}
+        env:
+          TS3SERVER_LICENSE: accept
+          TSSERVER_LICENSE_ACCEPTED: accept
+          TS3SERVER_QUERY_PROTOCOLS: raw,ssh,http
+          TS3SERVER_SERVERADMIN_PASSWORD: ci-serveradmin-password
+          TSSERVER_QUERY_HTTP_ENABLED: "1"
+          TSSERVER_QUERY_SSH_ENABLED: "1"
+          TSSERVER_QUERY_ADMIN_PASSWORD: ci-serveradmin-password
+        ports:
+          - 9987:9987/udp
+          - 10011:10011
+          - 10080:10080
+          - 10022:10022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - run: pnpm install --frozen-lockfile
+      - name: Wait for server to be ready
+        run: |
+          for port in ${{ matrix.server.query_port }} ${{ matrix.server.query_ssh_port }}; do
+            for i in $(seq 1 60); do
+              if [ "$port" = "10080" ]; then
+                if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$port/1/version" || true)" != 000 ]; then
+                  echo "ServerQuery port $port answered after ${i}s"
+                  continue 2
+                fi
+              else
+                if node --input-type=module -e '
+                  import { createConnection } from "node:net";
+                  const port = Number(process.argv[1]);
+                  const s = createConnection({ host: "127.0.0.1", port });
+                  s.setTimeout(2_000, () => { s.destroy(); process.exit(1); });
+                  if (port === 10022) s.once("connect", () => s.write("SSH-2.0-ready\r\n"));
+                  s.once("data", () => { s.destroy(); process.exit(0); });
+                  s.once("error", () => process.exit(1));
+                  s.once("close", () => process.exit(1));
+                ' "$port" 2>/dev/null; then
+                  echo "ServerQuery port $port answered after ${i}s"
+                  continue 2
+                fi
+              fi
+              sleep 1
+            done
+            echo "ServerQuery port $port did not answer within 60s" >&2
+            exit 1
+          done
+      - name: Provision the fixture
+        env:
+          TS3_FIXTURE_ENV: ${{ runner.temp }}/ts3-fixture.env
+        run: |
+          TS3_QUERY_HOST='${{ matrix.server.query_host }}' \
+          TS3_QUERY_HTTP='${{ matrix.server.query_http }}' \
+          TS3_QUERY_PORT='${{ matrix.server.query_port }}' \
+          TS3_QUERY_SSH_PORT='${{ matrix.server.query_ssh_port }}' \
+          TS3_QUERY_SSH_PASSWORD=ci-serveradmin-password \
+          TS3_ADMIN_PW=ci-serveradmin-password \
+          TS3_QUERY_GUEST='${{ matrix.server.query_guest }}' \
+          ./scripts/ts3-fixture.sh
+      - name: Run idle timeout contract test
+        env:
+          TS3_FIXTURE_ENV: ${{ runner.temp }}/ts3-fixture.env
+          TEAMSPEAK_CI_STRICT: "1"
+          TEAMSPEAK_SERVER_FAMILY: ${{ matrix.server.family }}
+        run: |
+          set -a
+          . "$TS3_FIXTURE_ENV"
+          set +a
+          pnpm vitest run --project integration --reporter=verbose \
+            --coverage --coverage.reportsDirectory=coverage-idle \
+            test/seam/live/query/idle.integration.test.ts
+      - name: Upload coverage to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage-idle/lcov.info
+          flags: integration-${{ matrix.server.family }}
+          fail_ci_if_error: false
+
+  # Stable required-status-check gates matching the `Protect main` ruleset
+  # (`Integration (TS3)` and `Integration (TS6)`). Runs unconditionally so
+  # path-filtered skips never stall branch protection while any failed,
+  # cancelled, or unexpectedly skipped upstream job fails the gate.
+  integration:
+    name: Integration (${{ matrix.server }})
+    needs: [prepare, integration-shards, integration-idle]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [TS3, TS6]
+    steps:
+      - name: Verify integration results
+        env:
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          SHARDS_RESULT: ${{ needs.integration-shards.result }}
+          IDLE_RESULT: ${{ needs.integration-idle.result }}
+          RUN_INTEGRATION: ${{ needs.prepare.outputs.run_integration }}
+          RUN_IDLE: ${{ needs.prepare.outputs.run_idle }}
+        run: |
+          echo "prepare=$PREPARE_RESULT shards=$SHARDS_RESULT idle=$IDLE_RESULT (run_integration=$RUN_INTEGRATION run_idle=$RUN_IDLE)"
+          if [ "$PREPARE_RESULT" != "success" ]; then
+            echo "::error::prepare job did not succeed ($PREPARE_RESULT)"
+            exit 1
+          fi
+          if [ "$RUN_INTEGRATION" = "true" ] && [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::integration-shards did not succeed ($SHARDS_RESULT)"
+            exit 1
+          fi
+          if [ "$RUN_IDLE" = "true" ] && [ "$IDLE_RESULT" != "success" ]; then
+            echo "::error::integration-idle did not succeed ($IDLE_RESULT)"
+            exit 1
+          fi
+          echo "Integration (${{ matrix.server }}) gate passed."

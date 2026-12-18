@@ -79,11 +79,49 @@ webquery_key_works() {
     -H "x-api-key: $1" "http://${QUERY_HTTP}/1/serverinfo" 2>/dev/null || true)" = "200" ]
 }
 
+# Send raw ServerQuery lines over direct TCP using Node (no netcat or fixed
+# sleep required: TS3 closes the socket itself once it finishes `quit`).
+send_raw_tcp() {
+  node --input-type=module -e '
+    import { createConnection } from "node:net";
+    const [host, portStr] = process.argv.slice(1);
+    const chunks = [];
+    for await (const chunk of process.stdin) chunks.push(chunk);
+    const payload = Buffer.concat(chunks);
+    let received = "";
+    try {
+      await new Promise((resolve, reject) => {
+        const sock = createConnection({ host, port: Number(portStr) });
+        sock.setNoDelay(true);
+        sock.setTimeout(10_000, () => {
+          sock.destroy(new Error("raw ServerQuery TCP timeout"));
+        });
+        sock.on("data", (d) => {
+          const text = d.toString("utf8");
+          received += text;
+          process.stdout.write(d);
+        });
+        sock.on("error", (err) => {
+          if (received.includes("error id=")) resolve();
+          else reject(err);
+        });
+        sock.on("close", () => {
+          if (received.length === 0) reject(new Error("raw ServerQuery closed with no response"));
+          else resolve();
+        });
+        sock.once("connect", () => sock.write(payload));
+      });
+    } catch {
+      process.exit(1);
+    }
+  ' "$QUERY_HOST" "$QUERY_PORT"
+}
+
 # The password whose server actually accepts it.
 tcp_password_works() {
   [ -n "$1" ] || return 1
   local reply
-  reply="$(printf 'login serveradmin %s\r\nquit\r\n' "$1" | nc -w 4 "$QUERY_HOST" "$QUERY_PORT" 2>/dev/null || true)"
+  reply="$(printf 'login serveradmin %s\r\nquit\r\n' "$1" | send_raw_tcp 2>/dev/null || true)"
   printf '%s' "$reply" | grep -q 'error id=0'
 }
 
@@ -198,26 +236,6 @@ query_http_line() {
   http_request "/1/${name}?${query}"
 }
 
-query_tcp() {
-  if [ -n "$QUERY_HOST" ]; then
-    nc -w 4 "$QUERY_HOST" "$QUERY_PORT"
-    return
-  fi
-
-  docker exec -i "$CONTAINER" nc -w 4 127.0.0.1 "$QUERY_PORT"
-}
-
-# Send ServerQuery commands.
-#
-# Three transports, because the two server generations disagree about this:
-#
-#   TS3  raw ServerQuery on TCP 10011 (nc inside the container, or over the
-#        network in CI)
-#   TS6  no raw query at all — it serves HTTP instead, so the same commands go
-#        over WebQuery, which TS3 also supports
-#
-# TS3_QUERY_HOST selects direct TCP; TS3_QUERY_HTTP alone selects WebQuery;
-# failing both, the query client runs inside the container.
 query() {
   if [ -n "$USE_HTTP" ]; then
     while IFS= read -r line; do
@@ -232,12 +250,21 @@ query() {
     return
   fi
 
+  if [ -n "$QUERY_HOST" ]; then
+    {
+      printf 'login serveradmin %s\r\nuse 1\r\n' "$ADMIN_PW"
+      while IFS= read -r line; do printf '%s\r\n' "$line"; done
+      printf 'quit\r\n'
+    } | send_raw_tcp
+    return
+  fi
+
   {
     printf 'login serveradmin %s\r\nuse 1\r\n' "$ADMIN_PW"
     while IFS= read -r line; do printf '%s\r\n' "$line"; done
     printf 'quit\r\n'
     sleep 2
-  } | query_tcp
+  } | docker exec -i "$CONTAINER" nc -w 4 127.0.0.1 "$QUERY_PORT"
 }
 
 # Run commands and fail on the first refusal. Both transports end up emitting
@@ -253,20 +280,23 @@ query() {
 # later as some unrelated complaint.
 command_output=""
 run_commands() {
-  local output code attempt
+  local input output code attempt
+  input="$(cat)"
   attempt=1
   while :; do
-    output="$(query)" || output="error id=0 msg=query_transport_failed"
+    if output="$(printf '%s\n' "$input" | query)"; then
+      code="$(printf '%s' "$output" | grep -o 'error id=[0-9]*' | grep -o '[0-9]*' | grep -v '^0$' | head -1 || true)"
+    else
+      output="error id=9999 msg=query_transport_failed"
+      code="9999"
+    fi
 
-    code="$(printf '%s' "$output" | grep -o 'error id=[0-9]*' | grep -o '[0-9]*' | grep -v '^0$' | head -1 || true)"
-
-    # 524 is "client is flooding", which the server clears on its own. Retrying
-    # is what makes this script survive being run from an address that is not
-    # in query_ip_allowlist — in CI the fixture arrives over a published port,
-    # so it is subject to the flood limit and cannot whitelist itself out of it.
-    if [ "$code" = "524" ] && [ "$attempt" -lt 6 ]; then
+    # 524 is "client is flooding", which the server clears on its own; 9999 is a
+    # transient transport failure (e.g. a freshly started container whose
+    # published port accepted TCP before the server finished binding).
+    if { [ "$code" = "524" ] || [ "$code" = "9999" ]; } && [ "$attempt" -lt 10 ]; then
       attempt=$((attempt + 1))
-      sleep 3
+      sleep 1
       continue
     fi
 

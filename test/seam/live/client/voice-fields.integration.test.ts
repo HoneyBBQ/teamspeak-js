@@ -12,37 +12,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Codec, asClientID } from "@honeybbq/teamspeak";
 import type { ClientID, VoiceDataEvent } from "@honeybbq/teamspeak";
-import { Client } from "@honeybbq/teamspeak/client";
-import { generateIdentitySync } from "@honeybbq/teamspeak/client";
+import type { Client } from "@honeybbq/teamspeak/client";
+import { NO_VOICE, connectVoice, pollUntil, sleep } from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
 const RUN = Date.now().toString(36).slice(-5);
 const FRAME = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const diff = (a: number, b: number): number => ((a - b) << 16) >> 16;
-
-async function connectClient(nickname: string): Promise<Client> {
-  const client = new Client(generateIdentitySync(8), ADDR!, nickname, {
-    serverPassword: SERVER_PASSWORD,
-    defaultChannel: DEFAULT_CHANNEL,
-  });
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await client.connect({ signal: AbortSignal.timeout(10_000) });
-      break;
-    } catch (error) {
-      if (attempt === 3) throw error;
-      await sleep(2_000);
-    }
-  }
-  // TeamSpeak's antiflood tolerates only a few rapid connects from one address.
-  await sleep(2_200);
-  return client;
-}
 
 async function speak(send: () => void, frames: number): Promise<void> {
   for (let i = 0; i < frames; i++) {
@@ -51,7 +27,7 @@ async function speak(send: () => void, frames: number): Promise<void> {
   }
 }
 
-describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
+describe.skipIf(shouldSkip(NO_VOICE, "env-missing", "TEAMSPEAK_ADDR is not set"))(
   "voiceData fields — live",
   () => {
     let a: Client; // a speaker
@@ -60,9 +36,9 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     const idOf = (client: Client): ClientID => asClientID(client.clientID);
 
     beforeAll(async () => {
-      a = await connectClient(`ts-js-vfa2-${RUN}`);
-      b = await connectClient(`ts-js-vfb2-${RUN}`);
-      l = await connectClient(`ts-js-vfl2-${RUN}`);
+      a = await connectVoice(`ts-js-vfa2-${RUN}`);
+      b = await connectVoice(`ts-js-vfb2-${RUN}`);
+      l = await connectVoice(`ts-js-vfl2-${RUN}`);
     }, 60_000);
 
     afterAll(async () => {
@@ -83,7 +59,12 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
           b.sendVoice(FRAME, Codec.OpusVoice);
           await sleep(20);
         }
-        await sleep(1_200);
+        await pollUntil(
+          () =>
+            heard.filter((e) => e.clientID === idOf(a)).length >= 10 &&
+            heard.filter((e) => e.clientID === idOf(b)).length >= 10,
+        );
+        await sleep(80);
       } finally {
         stop();
       }
@@ -107,7 +88,8 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         await speak(() => a.sendVoice(FRAME, Codec.OpusVoice), 5);
         await speak(() => a.sendWhisper(FRAME, { clients: [idOf(l)] }, Codec.OpusVoice), 5);
         await speak(() => a.sendVoice(FRAME, Codec.OpusVoice), 5);
-        await sleep(1_200);
+        await pollUntil(() => heard.filter((e) => e.clientID === idOf(a)).length >= 15);
+        await sleep(80);
       } finally {
         stop();
       }
@@ -129,7 +111,8 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       try {
         await speak(() => a.sendVoice(FRAME, Codec.OpusVoice), 3);
         a.sendVoice(new Uint8Array(0), Codec.OpusVoice);
-        await sleep(1_200);
+        await pollUntil(() => heard.filter((e) => e.clientID === idOf(a)).length >= 4);
+        await sleep(80);
       } finally {
         stop();
       }
@@ -143,15 +126,15 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       const stop = l.on("voiceData", (e) => seen.push(e.session));
       try {
         await speak(() => a.sendVoice(FRAME, Codec.OpusVoice), 3);
-        await sleep(500);
+        await pollUntil(() => seen.length >= 3);
         const before = l.session;
         await l.disconnect();
-        await sleep(2_200);
         await l.connect({ signal: AbortSignal.timeout(10_000) });
-        await sleep(2_200);
+        await l.view.whenReady({ signal: AbortSignal.timeout(10_000) });
         expect(l.session).toBe(before + 1);
         await speak(() => a.sendVoice(FRAME, Codec.OpusVoice), 3);
-        await sleep(1_200);
+        await pollUntil(() => seen.some((s) => s === before + 1));
+        await sleep(80);
         expect(new Set(seen)).toEqual(new Set([before, before + 1]));
         expect(seen.at(-1)).toBe(before + 1);
       } finally {

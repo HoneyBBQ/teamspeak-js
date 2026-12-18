@@ -46,95 +46,40 @@ import type {
   Logger,
   ServerGroupID,
 } from "@honeybbq/teamspeak";
-import { getServerVariables } from "@honeybbq/teamspeak/client";
-import { Client } from "@honeybbq/teamspeak/client";
-import { generateIdentitySync } from "@honeybbq/teamspeak/client";
-import type { EventMap } from "@honeybbq/teamspeak/client";
-import { QueryClient, tcpQuery, webQuery } from "@honeybbq/teamspeak/query";
-import type { QueryClientOptions } from "@honeybbq/teamspeak/query";
+import {
+  Client,
+  generateIdentitySync,
+  getServerVariables,
+  type EventMap,
+} from "@honeybbq/teamspeak/client";
+import type { QueryClient } from "@honeybbq/teamspeak/query";
+import {
+  DEFAULT_CHANNEL,
+  HAS_ADMIN_QUERY,
+  NO_VOICE,
+  SERVER_PASSWORD,
+  VOICE_ADDR as ADDR,
+  connectVoice,
+  eventually,
+  nextEvent,
+  openAdminQuery,
+  sleep,
+} from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
-const QUERY_KIND = process.env["TEAMSPEAK_QUERY_KIND"];
-const HAS_ADMIN = QUERY_KIND === "tcp" || QUERY_KIND === "web";
-const SKIP = !ADDR || !HAS_ADMIN;
+const SKIP = NO_VOICE || !HAS_ADMIN_QUERY;
 const EVENT_MS = 8_000;
 const RUN = Date.now().toString(36).slice(-5);
 
-function adminOptions(): QueryClientOptions {
-  if (QUERY_KIND === "web") {
-    return {
-      transport: webQuery({
-        url: process.env["TEAMSPEAK_QUERY_URL"] ?? "",
-        apiKey: process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "",
-      }),
-      server: { id: 1 },
-    };
-  }
-  return {
-    transport: tcpQuery({
-      host: process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1",
-      port: Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011"),
-      login: {
-        name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
-        password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
-      },
-    }),
-    server: { id: 1 },
-    nickname: `ts-js-view-admin-${RUN}`,
-  };
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-/** Connect a client, spaced out from the last: the server's anti-flood tolerates a few. */
-async function connectClient(
+const connectClient = (
   nickname: string,
   defaultChannel = DEFAULT_CHANNEL,
   logger?: Logger,
-): Promise<Client> {
-  const client = new Client(generateIdentitySync(8), ADDR!, nickname, {
-    serverPassword: SERVER_PASSWORD,
+): Promise<Client> =>
+  connectVoice(nickname, {
     defaultChannel,
     ...(logger === undefined ? {} : { logger }),
   });
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await client.connect({ signal: AbortSignal.timeout(10_000) });
-      break;
-    } catch (error) {
-      if (attempt === 3) throw error;
-      await sleep(2_000);
-    }
-  }
-  await client.view.whenReady({ signal: AbortSignal.timeout(10_000) });
-  return client;
-}
-
-/** Resolve with the first event of `name` that `match` accepts; reject when none arrives. */
-function nextEvent<K extends keyof EventMap>(
-  client: Client,
-  name: K,
-  match: (payload: EventMap[K]) => boolean,
-): Promise<EventMap[K]> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      off();
-      reject(new Error(`no ${name} event arrived`));
-    }, EVENT_MS);
-    const off = (client.on as (n: K, l: (p: EventMap[K]) => void) => () => void)(
-      name,
-      (payload) => {
-        if (!match(payload)) return;
-        clearTimeout(timer);
-        off();
-        resolve(payload);
-      },
-    );
-  });
-}
 
 /** What `channellist` says of each channel, in the order it lists them. */
 function describeListing(channels: readonly Channel[]): string[] {
@@ -151,8 +96,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     const debug: string[] = [];
 
     beforeAll(async () => {
-      admin = new QueryClient(adminOptions());
-      await admin.connect({ signal: AbortSignal.timeout(15_000) });
+      admin = await openAdminQuery(`ts-js-view-admin-${RUN}`);
       watcher = await connectClient(`ts-js-view-${RUN}`, DEFAULT_CHANNEL, {
         debug: (message) => debug.push(message),
         info: () => {},
@@ -358,7 +302,6 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       let second: Client | undefined;
       try {
         // A second client arrives in the same channel, so there is more than the client itself.
-        await sleep(2_200);
         second = await connectClient(`ts-js-vw2-${RUN}`, `vw-w1-${RUN}/vw-w2-${RUN}/vw-w3-${RUN}`);
         const view = second.view;
         expect(view.status).toBe("live");
@@ -396,7 +339,6 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         () => watcher.view.channel(id) !== undefined,
       );
 
-      await sleep(2_200);
       const later = await connectClient(`ts-js-vwd-${RUN}`);
       try {
         const seen = watcher.view.channel(id);
@@ -433,15 +375,6 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     }, 60_000);
   },
 );
-
-/** Poll until `condition` holds, for as long as an event may take. */
-async function eventually(what: string, condition: () => boolean): Promise<void> {
-  const deadline = Date.now() + EVENT_MS;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`${what} did not come true`);
-    await sleep(25);
-  }
-}
 
 describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
   "Server view, groups and server — live",
@@ -481,8 +414,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     }
 
     beforeAll(async () => {
-      admin = new QueryClient(adminOptions());
-      await admin.connect({ signal: AbortSignal.timeout(15_000) });
+      admin = await openAdminQuery(`ts-js-view-admin-${RUN}`);
       original = await getServerInfo(admin);
       await sleep(1_200);
       watcher = await connectClient(`ts-js-vg-${RUN}`);

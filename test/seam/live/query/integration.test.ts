@@ -27,7 +27,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it, expect, beforeAll, afterAll, afterEach, type TestContext } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, type TestContext } from "vitest";
 import {
   ClientStatus,
   ErrorCode,
@@ -88,17 +88,47 @@ import {
   type BanID,
   type ChannelID,
 } from "@honeybbq/teamspeak";
-import { Client } from "@honeybbq/teamspeak/client";
-import { generateIdentitySync } from "@honeybbq/teamspeak/client";
-import { QueryClient } from "@honeybbq/teamspeak/query";
-import { addQueryLogin, deleteQueryLogin, listQueryLogins } from "@honeybbq/teamspeak/query";
-import { GuestAccessError, QueryAuthError, SshHostKeyError } from "@honeybbq/teamspeak/query";
-import type { QueryClientOptions } from "@honeybbq/teamspeak/query";
-import { connectSsh, sshQuery } from "@honeybbq/teamspeak/query";
-import type { SshHostKey } from "@honeybbq/teamspeak/query";
-import { tcpQuery } from "@honeybbq/teamspeak/query";
-import { webQuery } from "@honeybbq/teamspeak/query";
+import { Client, generateIdentitySync } from "@honeybbq/teamspeak/client";
+import {
+  QueryClient,
+  addQueryLogin,
+  connectSsh,
+  deleteQueryLogin,
+  listQueryLogins,
+  GuestAccessError,
+  QueryAuthError,
+  SshHostKeyError,
+  sshQuery,
+  webQuery,
+  type QueryClientOptions,
+} from "@honeybbq/teamspeak/query";
 import { newSshKeyPair } from "../../helpers/ssh-keys.js";
+import {
+  CONNECT_TIMEOUT_MS,
+  DEFAULT_CHANNEL,
+  KINDS,
+  LiveSession,
+  PASSWORD_CHANNEL,
+  PASSWORD_CHANNEL_PASSWORD,
+  QUERY_GUEST as GUEST,
+  QUERY_URL,
+  SERVER_FAMILY,
+  SERVER_PASSWORD,
+  SKIP,
+  SSH_HOST,
+  SSH_PORT,
+  SSH_USER,
+  SSH_PASSWORD,
+  VOICE_ADDR,
+  connectVoice,
+  connectWithRetries,
+  ensureKnownHosts,
+  optionsFor as baseOptionsFor,
+  pauseAfterSshTests,
+  probeSshKey,
+  withTimeout,
+  type Kind,
+} from "../../helpers/live.js";
 import type {
   ClientEnterEvent,
   ClientMovedEvent,
@@ -107,179 +137,15 @@ import type {
 } from "@honeybbq/teamspeak";
 import { shouldSkip, strictSkip } from "../../strict-skip.js";
 
-const VOICE_ADDR = process.env["TEAMSPEAK_ADDR"];
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const PASSWORD_CHANNEL = process.env["TEAMSPEAK_PASSWORD_CHANNEL"] ?? "";
-const PASSWORD_CHANNEL_PASSWORD = process.env["TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD"] ?? "";
-
-const SERVER_FAMILY = process.env["TEAMSPEAK_QUERY_FAMILY"] ?? "";
-const QUERY_KIND = process.env["TEAMSPEAK_QUERY_KIND"];
-const QUERY_HOST = process.env["TEAMSPEAK_QUERY_HOST"] ?? "";
-const QUERY_PORT = Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011");
-const QUERY_URL = process.env["TEAMSPEAK_QUERY_URL"] ?? "";
-const QUERY_API_KEY = process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "";
-const LOGIN_NAME = process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "";
-const LOGIN_PASSWORD = process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "";
-
-const SSH_PORT = Number(process.env["TEAMSPEAK_QUERY_SSH_PORT"] ?? "0");
-const SSH_HOST = process.env["TEAMSPEAK_QUERY_SSH_HOST"] ?? QUERY_HOST;
-const SSH_USER = process.env["TEAMSPEAK_QUERY_SSH_USER"] ?? "";
-const SSH_PASSWORD = process.env["TEAMSPEAK_QUERY_SSH_PASSWORD"] ?? "";
-const SSH_KNOWN_HOSTS = process.env["TEAMSPEAK_QUERY_SSH_KNOWN_HOSTS"] ?? "";
-/** Set where the server accepts guest logins: TeamSpeak 6 beta13 and later, not TS3. */
-const GUEST = process.env["TEAMSPEAK_QUERY_GUEST"] === "1";
-
 const NOT_IN_API_KEY_SCOPE = ErrorCode.APIKeyOutOfScope;
-
-const CONNECT_TIMEOUT_MS = 15_000;
-const CONNECT_ATTEMPTS = 3;
-const RETRY_DELAY_MS = 2_000;
-const EVENT_TIMEOUT_MS = 10_000;
-
-type Kind = "tcp" | "web" | "ssh";
-
-/** The transports this run can use, from what the fixture provisioned. */
-const KINDS: readonly Kind[] = [
-  ...(QUERY_KIND === "tcp" || QUERY_HOST !== "" ? (["tcp"] as const) : []),
-  ...(QUERY_KIND === "web" || (QUERY_URL !== "" && QUERY_API_KEY !== "") ? (["web"] as const) : []),
-  ...(SSH_PORT > 0 ? (["ssh"] as const) : []),
-];
-
-const SKIP = VOICE_ADDR === undefined || KINDS.length === 0;
 
 /** The `known_hosts` file the SSH transport verifies against; set once the suite starts. */
 let sshKnownHosts = "";
 
-/** A line of a `known_hosts` file for the SSH server at `host`:`port`, holding `key`. */
-function knownHostsLine(key: Pick<SshHostKey, "keyType" | "key">): string {
-  return `[${SSH_HOST}]:${SSH_PORT} ${key.keyType} ${Buffer.from(key.key).toString("base64")}\n`;
-}
+const optionsFor = (kind: Kind): QueryClientOptions =>
+  baseOptionsFor(kind, sshKnownHosts, "ts-js-query");
 
-/** The key the SSH server presented, once {@link presentedSshKey} has asked. */
-let presentedKey: Promise<SshHostKey> | undefined;
-
-/**
- * The key the SSH server presents. It does not change during a run, so it is
- * probed once.
- */
-function presentedSshKey(): Promise<SshHostKey> {
-  presentedKey ??= probeSshKey();
-  return presentedKey;
-}
-
-/**
- * Ask the SSH server for its key. The check runs before the login, so a probe
- * that refuses the key has seen it and sent nothing.
- */
-async function probeSshKey(): Promise<SshHostKey> {
-  let presented: SshHostKey | undefined;
-  await connectSsh({
-    host: SSH_HOST,
-    port: SSH_PORT,
-    username: SSH_USER,
-    password: SSH_PASSWORD,
-    hostKey: (key) => {
-      presented = key;
-      throw new Error("recorded, and not trusted yet");
-    },
-  }).catch(() => {});
-  if (presented === undefined) {
-    throw new Error(`the server at ${SSH_HOST}:${SSH_PORT} sent no key`);
-  }
-  return presented;
-}
-
-/** What a client that follows the server registers for: the categories raw TCP and SSH both accept. */
-const EVENTS = {
-  categories: ["server", "channel", "textserver", "textchannel", "textprivate"],
-} as const satisfies QueryClientOptions["events"];
-
-/** The options for one transport kind. */
-function optionsFor(kind: Kind): QueryClientOptions {
-  switch (kind) {
-    case "tcp":
-      return {
-        transport: tcpQuery({
-          host: QUERY_HOST,
-          port: QUERY_PORT,
-          login: { name: LOGIN_NAME, password: LOGIN_PASSWORD },
-        }),
-        server: { id: 1 },
-        nickname: "ts-js-query",
-        events: EVENTS,
-      };
-    case "web":
-      return {
-        transport: webQuery({ url: QUERY_URL, apiKey: QUERY_API_KEY }),
-        server: { id: 1 },
-      };
-    case "ssh":
-      return {
-        transport: sshQuery({
-          host: SSH_HOST,
-          port: SSH_PORT,
-          username: SSH_USER,
-          password: SSH_PASSWORD,
-          knownHosts: sshKnownHosts,
-        }),
-        server: { id: 1 },
-        nickname: "ts-js-query",
-        events: EVENTS,
-      };
-    default:
-      // Every kind is handled; a name from the environment that is not one of
-      // them would otherwise connect with no transport at all.
-      throw new TypeError(`unknown query transport ${String(kind)}`);
-  }
-}
-
-/**
- * Connect, trying again when an attempt fails: the query flood limit refuses
- * an address that arrives too fast, and the suite should not fail on that.
- */
-async function connectWithRetries(client: QueryClient): Promise<void> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await client.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
-      return;
-    } catch (error) {
-      if (attempt === CONNECT_ATTEMPTS) throw error;
-      console.warn(`query connect attempt ${attempt} of ${CONNECT_ATTEMPTS}: ${String(error)}`);
-      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
-    }
-  }
-}
-
-/**
- * Time to let a TeamSpeak 3 server finish closing an SSH query session.
- *
- * A connection made within a few milliseconds of an SSH session ending is
- * accepted and closed at once, with nothing read from it: the client sees
- * "socket hang up" before any response byte, whatever the request is (measured
- * on 3.13.8 for POST and GET, 200 and 401, with and without a body: 4 to 14 of
- * every 100 requests sent straight after an SSH close, none from 3 ms on). The
- * server logs "Bad file descriptor" for them. TeamSpeak 6 and a raw session's
- * end do not do it. The server is what drops the connection, so the suite
- * waits rather than retrying: a retry cannot know the command was not run. The
- * SDK does nothing for it. See "Server behaviour the SDK works around" in
- * `docs/serverquery-responses.md`.
- */
-const SSH_TEARDOWN_MS = 50;
-
-afterEach(async () => {
-  if (KINDS.includes("ssh")) await new Promise((resolve) => setTimeout(resolve, SSH_TEARDOWN_MS));
-});
-
-/** Reject rather than hang when a pushed event never arrives. */
-function withTimeout<T>(promise: Promise<T>, timeoutMs = EVENT_TIMEOUT_MS): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("the event did not arrive")), timeoutMs),
-    ),
-  ]);
-}
+pauseAfterSshTests();
 
 describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisioned"))(
   "Integration — ServerQuery client",
@@ -290,10 +156,11 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
     let voice: Client | undefined;
     /** The channels created here, to remove afterwards. */
     const created: ChannelID[] = [];
-    const scratch = mkdtempSync(join(tmpdir(), "query-ssh-"));
+    let scratch: string | undefined;
 
     /** A `known_hosts` file holding `line`, for a connection that is meant to be refused. */
     function knownHostsFile(name: string, line: string): string {
+      scratch ??= mkdtempSync(join(tmpdir(), "query-ssh-"));
       const path = join(scratch, name);
       writeFileSync(path, line);
       return path;
@@ -302,10 +169,8 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
     beforeAll(async () => {
       if (SKIP) return;
       if (KINDS.includes("ssh")) {
-        sshKnownHosts =
-          SSH_KNOWN_HOSTS !== ""
-            ? SSH_KNOWN_HOSTS
-            : knownHostsFile("recorded", knownHostsLine(await presentedSshKey()));
+        scratch ??= mkdtempSync(join(tmpdir(), "query-ssh-"));
+        sshKnownHosts = await ensureKnownHosts(scratch);
       }
       for (const kind of KINDS) {
         const client = new QueryClient(optionsFor(kind));
@@ -324,7 +189,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
       // tests are about, and a leave is one of them.
       if (voice !== undefined) await voice.disconnect().catch(() => {});
       for (const client of clients.values()) await client.disconnect().catch(() => {});
-      rmSync(scratch, { recursive: true, force: true });
+      if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
     }, 60_000);
 
     /**
@@ -342,13 +207,8 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
     /** A voice client, connected once and reused: antiflood counts every connect. */
     async function voiceClient(): Promise<Client> {
       if (voice !== undefined) return voice;
-      const client = new Client(generateIdentitySync(8), VOICE_ADDR!, "ts-js-query-voice", {
-        serverPassword: SERVER_PASSWORD,
-        defaultChannel: DEFAULT_CHANNEL,
-      });
-      await client.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
-      voice = client;
-      return client;
+      voice = await connectVoice("ts-js-query-voice", { waitForView: false });
+      return voice;
     }
 
     it("connects, selects a server and runs the typed commands", async () => {
@@ -670,7 +530,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
     )(
       "refuses an SSH server that is not in the known_hosts file",
       async () => {
-        const presented = await presentedSshKey();
+        const presented = await probeSshKey();
         // The right key, recorded for another port: what a mistyped port looks like.
         const elsewhere = knownHostsFile(
           "other-port",
@@ -1119,23 +979,14 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
 describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisioned"))(
   "Integration — group creates whose answer carries no data",
   () => {
-    // Its own known_hosts file: the suite above removes its scratch directory,
-    // and `sshKnownHosts` with it, once it is done.
-    const scratch = mkdtempSync(join(tmpdir(), "query-recover-"));
+    const session = new LiveSession();
 
     beforeAll(async () => {
-      if (!KINDS.includes("ssh")) return;
-      if (SSH_KNOWN_HOSTS !== "") {
-        sshKnownHosts = SSH_KNOWN_HOSTS;
-        return;
-      }
-      const path = join(scratch, "recorded");
-      writeFileSync(path, knownHostsLine(await presentedSshKey()));
-      sshKnownHosts = path;
+      if (KINDS.includes("ssh")) sshKnownHosts = await session.ensureKnownHosts();
     }, 30_000);
 
-    afterAll(() => {
-      rmSync(scratch, { recursive: true, force: true });
+    afterAll(async () => {
+      await session.close();
     });
 
     it.each(KINDS)(
@@ -1210,7 +1061,7 @@ describe.skipIf(
   shouldSkip(SKIP, "env-missing", "query fixture is not provisioned") ||
     shouldSkip(!GUEST, "ts6-only", "guest ServerQuery requires TS6"),
 )("Integration — guest ServerQuery", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "query-guest-"));
+  const session = new LiveSession();
   let knownHosts = "";
 
   /** The guest transports this run can use. */
@@ -1230,18 +1081,11 @@ describe.skipIf(
 
   beforeAll(async () => {
     if (SKIP || !GUEST) return;
-    if (KINDS.includes("ssh")) {
-      const line = SSH_KNOWN_HOSTS !== "" ? undefined : knownHostsLine(await presentedSshKey());
-      knownHosts = SSH_KNOWN_HOSTS;
-      if (line !== undefined) {
-        knownHosts = join(scratch, "recorded");
-        writeFileSync(knownHosts, line);
-      }
-    }
+    if (KINDS.includes("ssh")) knownHosts = await session.ensureKnownHosts();
   }, 30_000);
 
-  afterAll(() => {
-    rmSync(scratch, { recursive: true, force: true });
+  afterAll(async () => {
+    await session.close();
   });
 
   /** Connect as a guest over `kind`, then check one admin-only command is refused. */
@@ -1341,21 +1185,16 @@ describe.skipIf(
   shouldSkip(SKIP, "env-missing", "query fixture is not provisioned") ||
     shouldSkip(GUEST, "ts3-only", "no-guest access check applies to TS3"),
 )("Integration — a server with no guest access", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "query-noguest-"));
+  const session = new LiveSession();
   let knownHosts = "";
 
   beforeAll(async () => {
     if (SKIP || GUEST || !KINDS.includes("ssh")) return;
-    const line = SSH_KNOWN_HOSTS !== "" ? undefined : knownHostsLine(await presentedSshKey());
-    knownHosts = SSH_KNOWN_HOSTS;
-    if (line !== undefined) {
-      knownHosts = join(scratch, "recorded");
-      writeFileSync(knownHosts, line);
-    }
+    knownHosts = await session.ensureKnownHosts();
   }, 30_000);
 
-  afterAll(() => {
-    rmSync(scratch, { recursive: true, force: true });
+  afterAll(async () => {
+    await session.close();
   });
 
   /** The error a guest connection ends in. */

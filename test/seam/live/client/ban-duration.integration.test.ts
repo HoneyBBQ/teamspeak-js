@@ -37,8 +37,9 @@ import {
   SERVER_PASSWORD,
   SKIP,
   VOICE_ADDR,
+  connectVoice as openVoiceClient,
   pauseAfterSshTests,
-  sleep,
+  pollUntil,
   stamp,
   withTimeout,
 } from "../../helpers/live.js";
@@ -78,31 +79,19 @@ describe.skipIf(
   let admin: QueryClient;
   let queryObserver: QueryClient | undefined;
   let observer: Client;
-  let lastVoiceConnectAt = 0;
-
   async function connectVoice(nickname: string): Promise<{
     client: Client;
     identity: ReturnType<typeof generateIdentitySync>;
   }> {
-    const waitMs = 2_200 - (Date.now() - lastVoiceConnectAt);
-    if (waitMs > 0) await sleep(waitMs);
     const identity = generateIdentitySync(8);
-    const client = new Client(identity, VOICE_ADDR!, nickname, {
-      serverPassword: SERVER_PASSWORD,
-      defaultChannel: DEFAULT_CHANNEL,
-    });
-    lastVoiceConnectAt = Date.now();
-    await client.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
+    const client = await openVoiceClient(nickname, { identity });
     return { client, identity };
   }
 
   async function waitUntilObserved(clientID: ClientID): Promise<void> {
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      if (observer.view.clients.has(clientID)) return;
-      await sleep(100);
+    if (!(await pollUntil(() => observer.view.clients.has(clientID), 10_000, 100))) {
+      throw new Error(`observer never saw client ${clientID} enter view`);
     }
-    throw new Error(`observer never saw client ${clientID} enter view`);
   }
 
   function watchVictim(victim: Client) {
@@ -145,7 +134,6 @@ describe.skipIf(
     admin = session.first();
     queryObserver = EVENT_KIND !== undefined ? session.clients.get(EVENT_KIND) : undefined;
     observer = await session.voice(stamp("ts-js-bd-obs"));
-    lastVoiceConnectAt = Date.now();
   }, 60_000);
 
   afterAll(async () => {
@@ -224,13 +212,10 @@ describe.skipIf(
         expect(queryEvent.banDurationMs).toBe(5_000);
       }
 
-      const waitMs = 2_200 - (Date.now() - lastVoiceConnectAt);
-      if (waitMs > 0) await sleep(waitMs);
       const retry = new Client(identity, VOICE_ADDR!, stamp("ts-js-bd-retry"), {
         serverPassword: SERVER_PASSWORD,
         defaultChannel: DEFAULT_CHANNEL,
       });
-      lastVoiceConnectAt = Date.now();
       let connectErr: unknown;
       try {
         await retry.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
@@ -286,13 +271,10 @@ describe.skipIf(
         expect(queryEvent.banDurationMs).toBe(0);
       }
 
-      const waitMs = 2_200 - (Date.now() - lastVoiceConnectAt);
-      if (waitMs > 0) await sleep(waitMs);
       const retry = new Client(identity, VOICE_ADDR!, stamp("ts-js-bd-retry2"), {
         serverPassword: SERVER_PASSWORD,
         defaultChannel: DEFAULT_CHANNEL,
       });
-      lastVoiceConnectAt = Date.now();
       let connectErr: unknown;
       try {
         await retry.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });

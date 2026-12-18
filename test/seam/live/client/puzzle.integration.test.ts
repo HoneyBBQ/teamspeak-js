@@ -15,9 +15,9 @@ import { describe, expect, it } from "vitest";
 import { Client } from "@honeybbq/teamspeak/client";
 import { generateIdentitySync } from "@honeybbq/teamspeak/client";
 import type { HandshakeDoneInfo } from "@honeybbq/teamspeak/client";
+import { VOICE_ADDR as ADDR } from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
-const ADDR = process.env["TEAMSPEAK_ADDR"];
 const EXPECTED = Number(process.env["TEAMSPEAK_EXPECT_PUZZLE_LEVEL"] ?? "0");
 
 describe.skipIf(

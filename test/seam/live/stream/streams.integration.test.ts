@@ -24,7 +24,7 @@ import {
   whoAmI,
 } from "@honeybbq/teamspeak";
 import type { ChannelID, CommandMiddleware, Unsubscribe } from "@honeybbq/teamspeak";
-import { Client, generateIdentitySync } from "@honeybbq/teamspeak/client";
+import type { Client } from "@honeybbq/teamspeak/client";
 import {
   StreamCommandName,
   StreamJoinDeniedError,
@@ -43,52 +43,37 @@ import {
   type StreamWarning,
   type ViewerPeer,
 } from "@honeybbq/teamspeak/stream";
+import {
+  DEFAULT_CHANNEL,
+  NO_VOICE as SKIP,
+  PASSWORD_CHANNEL as OTHER_CHANNEL,
+  PASSWORD_CHANNEL_PASSWORD as OTHER_CHANNEL_PASSWORD,
+  connectVoice,
+  eventually,
+  sleep,
+} from "../../helpers/live.js";
 import { shouldSkip, strictSkip } from "../../strict-skip.js";
 
 const MAX_COMMAND_LINE_BYTES = 9_150;
-
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
-const OTHER_CHANNEL = process.env["TEAMSPEAK_PASSWORD_CHANNEL"] ?? "";
-const OTHER_CHANNEL_PASSWORD = process.env["TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD"] ?? "";
-const SKIP = !ADDR;
 const EVENT_MS = 8_000;
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-/** Connect a client, trying again: a datagram can be dropped, and the server's anti-flood is touchy. */
 async function connectClient(
   nickname: string,
   channel = DEFAULT_CHANNEL,
   commandMiddleware: CommandMiddleware[] = [],
 ): Promise<Client> {
-  const client = new Client(generateIdentitySync(8), ADDR!, nickname, {
-    serverPassword: SERVER_PASSWORD,
+  const client = await connectVoice(nickname, {
     defaultChannel: channel,
     commandMiddleware,
     ...(channel === OTHER_CHANNEL ? { defaultChannelPassword: OTHER_CHANNEL_PASSWORD } : {}),
   });
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await client.connect({ signal: AbortSignal.timeout(10_000) });
-      break;
-    } catch (error) {
-      if (attempt === 3) throw error;
-      await sleep(2_000);
-    }
-  }
-  await client.view.whenReady({ signal: AbortSignal.timeout(10_000) });
   await sleep(300);
   return client;
 }
 
 /** Poll until `condition` holds; fail after `ms`. */
-async function until(condition: () => boolean, ms = EVENT_MS): Promise<void> {
-  for (const end = Date.now() + ms; !condition(); await sleep(20)) {
-    if (Date.now() > end) throw new Error("the condition never held");
-  }
-}
+const until = (condition: () => boolean, ms = EVENT_MS): Promise<void> =>
+  eventually("condition", condition, ms, 20);
 
 /** Resolve with what `register`'s listener gets first and `match` accepts; reject after EVENT_MS. */
 function first<T>(
@@ -216,17 +201,25 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
 
     afterEach(async () => {
       const closing = streams.splice(0);
-      // Stops what the test published, so the next one starts clean.
-      await Promise.all(closing.map((s) => stopAll(s)));
-      for (const s of closing) s.dispose();
-      for (const client of extra.splice(0)) await client.disconnect().catch(() => {});
+      const extras = extra.splice(0);
+      // Skipped TS3 tests touch nothing; skip teardown sleep so 32 skips don't waste ~10s.
+      let moved = false;
+      if (closing.length > 0) {
+        // Stops what the test published, so the next one starts clean.
+        await Promise.all(closing.map((s) => stopAll(s)));
+        for (const s of closing) s.dispose();
+      }
+      for (const client of extras) await client.disconnect().catch(() => {});
       // Both back in the first channel.
       for (const client of [a, b]) {
         if (client.status === "connected" && client.channelID !== alpha && alpha !== 0n) {
+          moved = true;
           await moveClient(client, client.clientID, alpha).catch(() => {});
         }
       }
-      await sleep(300);
+      if (closing.length > 0 || extras.length > 0 || moved) {
+        await sleep(300);
+      }
     }, 30_000);
 
     afterAll(async () => {

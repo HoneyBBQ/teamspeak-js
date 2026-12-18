@@ -21,7 +21,9 @@ import type {
  * make it a requirement of the whole entry point — including the TCP and
  * WebQuery transports, which need nothing but Node.
  */
-async function loadSsh2(): Promise<{ Client: new () => SshClient }> {
+async function loadSsh2(): Promise<{
+  Client: new () => SshClient & { setNoDelay?: (noDelay?: boolean) => unknown };
+}> {
   try {
     return await import("ssh2");
   } catch (error) {
@@ -202,5 +204,8 @@ export const openDefaultSshConnection: DefaultSshOpener = async (
         return outcome === undefined;
       },
     });
+    // ServerQuery lines are small request/reply pairs; disabling Nagle avoids
+    // Linux's 40ms delayed-ACK stall during the SSH handshake and each command.
+    ssh.setNoDelay?.(true);
   });
 };
