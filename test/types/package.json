@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@noble/curves": "2.4.0"
+    "@noble/curves": "2.5.0"
   },
   "devDependencies": {
-    "@types/node": "22.20.7",
+    "@types/node": "22.20.8",
     "typescript": "5.2.2"
   }
 }
