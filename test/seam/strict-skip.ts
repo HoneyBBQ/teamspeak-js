@@ -18,8 +18,6 @@ export type MatrixFamily = "ts3" | "ts6";
 export type SkipCategory =
   /** TS6 S3 file transfer suite (unavailable on TS3). */
   | "s3"
-  /** TS6 unchecked-storage S3 rename suite (unavailable on TS3). */
-  | "s3-unchecked"
   /** TS6 screen-share / WebRTC signalling suites (unavailable on TS3). */
   | "stream-ts6"
   /** TS6-only commands or features (banfind, mytsid, guest ServerQuery). */
@@ -43,7 +41,6 @@ export type SkipCategory =
 export const CI_SKIP_ALLOWLIST: Readonly<Record<MatrixFamily, ReadonlySet<SkipCategory>>> = {
   ts3: new Set<SkipCategory>([
     "s3",
-    "s3-unchecked",
     "stream-ts6",
     "ts6-only",
     "transport-mismatch",

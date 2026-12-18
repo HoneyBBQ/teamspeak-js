@@ -9,7 +9,8 @@
  * file transfer port.
  *
  * TeamSpeak does not document these commands. Everything here was measured on
- * TeamSpeak 6 6.0.0-beta13.1 with an S3-compatible storage behind TLS:
+ * TeamSpeak 6 (6.0.0-beta13.1 through 6.0.0-beta15) with an S3-compatible
+ * storage behind TLS:
  *
  * - They run on the voice connection, which is why they take an
  *   {@link S3CapableClient}: WebQuery refuses them as unknown commands.
@@ -21,9 +22,8 @@
  * - The classic file commands (`ftinitupload`, `ftgetfilelist`, …) still work
  *   on such a server, and reach a separate store: a file uploaded one way is
  *   not listed the other.
- * - A rename is a copy the server makes in the storage, and its copy request
- *   leaves a header unsigned that a storage checking signatures refuses: see
- *   {@link renameS3File}.
+ * - A rename is a server-side copy in the storage followed by a delete (signed
+ *   properly from 6.0.0-beta15 on; see {@link renameS3File}).
  *
  * Every function takes the channel password as `password`, in cleartext, and
  * sends it the way every file command does.
@@ -163,10 +163,15 @@ async function presign(
  *
  * The upload replaces a file already at the path: the storage keeps no other
  * copy, and nothing asks first. A client without upload power is refused with
- * 2049 (invalid file permissions). A path into a directory the channel's file
+ * 2049 (invalid file permissions); from TeamSpeak 6 6.0.0-beta15 on, replacing
+ * an existing file also requires delete power (`i_ft_file_delete_power`,
+ * refused with 2049 without it). A path into a directory the channel's file
  * list does not have yet needs directory create power as well, and is refused
  * with 2049 without it; an area with no files at all takes any path. The
  * directory is no object of its own: it is there while a file is in it.
+ * Characters the server disallows in S3 object keys (from 6.0.0-beta15 on,
+ * `?`, `*`, `:`, `\`, `<`, `>`, `"` and `|`) are refused with 2054 (invalid
+ * file path).
  *
  * Rejects with an {@link S3UnsupportedError} unless the server names `"s3"`
  * among its extensions, and with a `TypeError` for a path that cannot be sent
@@ -261,7 +266,9 @@ export async function completeS3FileUpload(
  * The list is the whole area, files in directories included: there are no
  * directories, only paths. A file uploaded without
  * {@link completeS3FileUpload} is missing from it until the server reads the
- * list again. A channel that does not exist has no files.
+ * list again. From TeamSpeak 6 6.0.0-beta15 on, listing checks browse power
+ * (`i_ft_file_browse_power`) and refuses a missing channel with 2568
+ * (insufficient client permissions); earlier betas returned an empty list.
  *
  * @experimental Part of the `@honeybbq/teamspeak/file/s3` entry, which may
  * change in a minor release.
@@ -312,8 +319,9 @@ export async function deleteS3File(
   const keys = (typeof paths === "string" ? [paths] : paths).map(s3Path);
   if (keys.length === 0) return;
   // The single command deletes the file of its first row and passes over any
-  // further row; the batch reads the channel from each file's own row, the
-  // first row carrying the channel and its password only.
+  // further row; the batch keeps the first row for the channel and password and
+  // puts each file on its own following row, which works on both 6.0.0-beta15+
+  // and earlier betas (where row 0 was skipped).
   const command: CommandRequest =
     keys.length === 1
       ? s3Request(S3CommandName.DeleteFile, {
@@ -358,15 +366,17 @@ export async function deleteS3File(
  * replaced. There is no move to another channel.
  *
  * A client without rename power is refused with 2568 (insufficient client
- * permissions). Rejects with an {@link S3TransferError} when the server
- * reports that it did not rename the file: there is none at the old path, the
- * new path is the old one, or the storage refused the server's copy.
+ * permissions); from TeamSpeak 6 6.0.0-beta15 on, replacing an existing file
+ * at `newPath` also requires delete power (2568 without it), and renaming a
+ * path onto itself or using server-disallowed path characters is refused with
+ * 2054 (invalid file path). Rejects with an {@link S3TransferError} when the
+ * server reports that it did not rename the file (for example, there is none
+ * at the old path or the storage refused the server's copy).
  *
- * Measured on TeamSpeak 6 6.0.0-beta13.1: the server's copy carries an
- * `x-amz-copy-source` header it does not sign, which a storage that checks
- * every request's signature refuses (RustFS, versitygw, SeaweedFS and
- * CloudServer did, as S3's signing rules have it), so the rename fails there
- * and the file stays where it was.
+ * TeamSpeak 6 6.0.0-beta15 signs the server's `CopyObject` request properly,
+ * so renames succeed on signature-verifying storages such as RustFS. Earlier
+ * betas (6.0.0-beta13.1 and 6.0.0-beta14) left `x-amz-copy-source` unsigned,
+ * causing signature-checking storages to refuse the copy and leave the file.
  *
  * @experimental Part of the `@honeybbq/teamspeak/file/s3` entry, which may
  * change in a minor release.
@@ -896,7 +906,8 @@ async function writeBody(
  * at its end.
  *
  * A refusal by the server is the `ServerError` it sends (2049 for a client
- * without upload power); a failure of the storage request, a stream length
+ * without upload, delete-on-replace, or directory-create power; 2054 for a
+ * server-disallowed path); a failure of the storage request, a stream length
  * mismatch, or a server that reports its own request to the storage failed is
  * an {@link S3TransferError}. A server that does not name `"s3"` among its
  * extensions is refused with an {@link S3UnsupportedError} before anything is

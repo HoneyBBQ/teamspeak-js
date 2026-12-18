@@ -35,7 +35,6 @@ describe("CI zero-silent-skip gate (TEAMSPEAK_CI_STRICT=1)", () => {
 
     // Allowed on TS3
     expect(shouldSkip(true, "s3", "S3 is TS6 only", ts3)).toBe(true);
-    expect(shouldSkip(true, "s3-unchecked", "S3 unchecked is TS6 only", ts3)).toBe(true);
     expect(shouldSkip(true, "stream-ts6", "Streams are TS6 only", ts3)).toBe(true);
     expect(shouldSkip(true, "ts6-only", "banfind is TS6 only", ts3)).toBe(true);
     expect(shouldSkip(true, "puzzle-opt-in", "puzzle opt-in", ts3)).toBe(true);

@@ -5,7 +5,7 @@
  * refused run against TEAMSPEAK_ADDR.
  *
  *   ./scripts/s3-lab.sh /tmp/s3-lab   # appends TEAMSPEAK_S3_* to the fixture's file
- *   source /tmp/ts3-fixture.env && pnpm vitest run src/client/s3.integration.test.ts --reporter=verbose
+ *   source /tmp/ts3-fixture.env && pnpm vitest run --project integration test/seam/live/client/s3.integration.test.ts --reporter=verbose
  *
  * The storage's certificate is from the CA in TEAMSPEAK_S3_CA, which these
  * tests add to the process's trusted ones.
@@ -62,18 +62,19 @@ import type { EventMap } from "@honeybbq/teamspeak/client";
 import { shouldSkip } from "../../strict-skip.js";
 
 const S3_ADDR = process.env["TEAMSPEAK_S3_ADDR"];
-const UNCHECKED_ADDR = process.env["TEAMSPEAK_S3_UNCHECKED_ADDR"];
 const ADDR = process.env["TEAMSPEAK_ADDR"];
 const RUN = Date.now().toString(36).slice(-5);
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** Trust the CAs of both labs' storages, for this test file's process. */
-function trustLabs(): void {
-  const cas = ["TEAMSPEAK_S3_CA", "TEAMSPEAK_S3_UNCHECKED_CA"]
-    .map((name) => process.env[name])
-    .filter((path): path is string => path !== undefined && path !== "")
-    .map((path) => readFileSync(path, "utf8"));
-  if (cas.length > 0) tls.setDefaultCACertificates([...tls.getCACertificates("default"), ...cas]);
+/** Trust the S3 lab storage CA for this test file's process. */
+function trustLab(): void {
+  const caPath = process.env["TEAMSPEAK_S3_CA"];
+  if (caPath !== undefined && caPath !== "") {
+    tls.setDefaultCACertificates([
+      ...tls.getCACertificates("default"),
+      readFileSync(caPath, "utf8"),
+    ]);
+  }
 }
 
 async function connect(
@@ -158,7 +159,7 @@ describe.skipIf(shouldSkip(!S3_ADDR, "s3", "TEAMSPEAK_S3_ADDR is not set"))(
     const dir = `/ts-js-${RUN}`;
 
     beforeAll(async () => {
-      trustLabs();
+      trustLab();
       client = await connectS3("ts-js-s3");
       cid = client.channelID;
     });
@@ -220,9 +221,9 @@ describe.skipIf(shouldSkip(!S3_ADDR, "s3", "TEAMSPEAK_S3_ADDR is not set"))(
       await deleteS3File(client, cid, path);
     });
 
-    it("keeps names the server has to encode", async () => {
+    it("keeps names the server has to encode, and refuses server-disallowed path characters", async () => {
       const names = [
-        `${dir}/a b+c#d?e&f=g.txt`,
+        `${dir}/a b+c#d&e=f%20g.txt`,
         `${dir}/ünï€ (1).txt`,
         `${dir}/nested/deeper/x.txt`,
       ];
@@ -232,6 +233,12 @@ describe.skipIf(shouldSkip(!S3_ADDR, "s3", "TEAMSPEAK_S3_ADDR is not set"))(
         expect(listed.has(path), path).toBe(true);
         expect(Buffer.from(await downloadS3File(client, cid, path)).toString()).toBe(path);
         await deleteS3File(client, cid, path);
+      }
+      // TeamSpeak 6 6.0.0-beta15 rejects Windows-reserved characters (?, *, :, \, <, >, ", |).
+      for (const disallowed of [`${dir}/a?b.txt`, `${dir}/a:b.txt`]) {
+        const error = await initS3FileUpload(client, cid, disallowed, 1n).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ServerError);
+        expect((error as ServerError).code).toBe(2054);
       }
     });
 
@@ -267,9 +274,11 @@ describe.skipIf(shouldSkip(!S3_ADDR, "s3", "TEAMSPEAK_S3_ADDR is not set"))(
       await expect(deleteS3File(client, cid, `${dir}/never-uploaded.txt`)).resolves.toBeUndefined();
     });
 
-    it("lists no files in a channel that does not exist, and signs no download from one", async () => {
+    it("refuses to list or sign a download for a channel that does not exist", async () => {
       const missing = asChannelID(999_999);
-      expect(await listS3Files(client, missing)).toEqual([]);
+      const listError = await listS3Files(client, missing).catch((e: unknown) => e);
+      expect(listError).toBeInstanceOf(ServerError);
+      expect((listError as ServerError).code).toBe(2568);
       await expect(initS3FileDownload(client, missing, "/a.txt")).rejects.toMatchObject({
         code: 2049,
       });
@@ -327,19 +336,77 @@ describe.skipIf(shouldSkip(!S3_ADDR, "s3", "TEAMSPEAK_S3_ADDR is not set"))(
       await deleteS3File(client, cid, files[2]!);
     });
 
-    // The server's copy leaves x-amz-copy-source unsigned, which RustFS, as every
-    // storage that checks signatures, refuses.
-    it("fails a rename on a storage that checks signatures, and the file stays", async () => {
-      const path = `${dir}/stays.txt`;
-      await uploadS3File(client, cid, path, Buffer.from("stays"));
-      const error = await renameS3File(client, cid, path, `${dir}/moved.txt`).catch(
-        (e: unknown) => e,
-      );
-      expect(error).toBeInstanceOf(S3TransferError);
-      const listed = await paths(client, cid);
-      expect(listed).toContain(path);
-      expect(listed).not.toContain(`${dir}/moved.txt`);
-      await deleteS3File(client, cid, path);
+    // TeamSpeak 6 6.0.0-beta15 signs CopyObject properly, so renames run
+    // directly against RustFS (which verifies every request's SigV4 signature).
+    describe("renaming", () => {
+      afterAll(async () => {
+        for (const path of await paths(client, cid).catch(() => [])) {
+          if (path.startsWith(`${dir}/rename/`))
+            await deleteS3File(client, cid, path).catch(() => {});
+        }
+      });
+
+      it("moves a file (including encoded names), which the list shows at once", async () => {
+        const from = `${dir}/rename/ünï€ a+b.txt`;
+        const to = `${dir}/rename/sub/ünï€ moved+b.txt`;
+        await uploadS3File(client, cid, from, Buffer.from("content of a"));
+        await renameS3File(client, cid, from, to);
+        const listed = await paths(client, cid);
+        expect(listed).toContain(to);
+        expect(listed).not.toContain(from);
+        expect(Buffer.from(await downloadS3File(client, cid, to)).toString()).toBe("content of a");
+      });
+
+      it("replaces a file at the new path", async () => {
+        const from = `${dir}/rename/from.txt`;
+        const to = `${dir}/rename/to.txt`;
+        await uploadS3File(client, cid, from, Buffer.from("from"));
+        await uploadS3File(client, cid, to, Buffer.from("to"));
+        await renameS3File(client, cid, from, to);
+        expect(Buffer.from(await downloadS3File(client, cid, to)).toString()).toBe("from");
+        expect(await paths(client, cid)).not.toContain(from);
+      });
+
+      it("reports a rename of a missing file as S3TransferError and refuses renaming onto itself with 2054", async () => {
+        await expect(
+          renameS3File(client, cid, `${dir}/rename/missing.txt`, `${dir}/rename/x.txt`),
+        ).rejects.toBeInstanceOf(S3TransferError);
+
+        const self = `${dir}/rename/self.txt`;
+        await uploadS3File(client, cid, self, Buffer.from("self"));
+        const error = await renameS3File(client, cid, self, self).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ServerError);
+        expect((error as ServerError).code).toBe(2054);
+        expect(await paths(client, cid)).toContain(self);
+      });
+
+      // One answer for the batch, the last rename's.
+      it("answers a batch for its last rename alone", async () => {
+        await uploadS3File(client, cid, `${dir}/rename/b1.txt`, Buffer.from("b1"));
+        await renameS3Files(client, cid, [
+          { oldPath: `${dir}/rename/nothing.txt`, newPath: `${dir}/rename/n1.txt` },
+          { oldPath: `${dir}/rename/b1.txt`, newPath: `${dir}/rename/batch/b1.txt` },
+        ]);
+        expect(await paths(client, cid)).toContain(`${dir}/rename/batch/b1.txt`);
+
+        await uploadS3File(client, cid, `${dir}/rename/b2.txt`, Buffer.from("b2"));
+        const error = await renameS3Files(client, cid, [
+          { oldPath: `${dir}/rename/b2.txt`, newPath: `${dir}/rename/batch/b2.txt` },
+          { oldPath: `${dir}/rename/nothing.txt`, newPath: `${dir}/rename/n2.txt` },
+        ]).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(S3TransferError);
+        // The earlier rename was done all the same; the list catches up a moment later.
+        let listed: string[] = [];
+        for (
+          let attempt = 0;
+          attempt < 20 && !listed.includes(`${dir}/rename/batch/b2.txt`);
+          attempt++
+        ) {
+          await sleep(250);
+          listed = await paths(client, cid);
+        }
+        expect(listed).toContain(`${dir}/rename/batch/b2.txt`);
+      });
     });
 
     describe("avatars and icons", () => {
@@ -451,6 +518,7 @@ describe.skipIf(shouldSkip(!S3_ADDR, "s3", "TEAMSPEAK_S3_ADDR is not set"))(
       let query: QueryClient;
       let locked: ChannelID;
       let noDirectories: ChannelID;
+      let noDelete: ChannelID;
 
       beforeAll(async () => {
         query = new QueryClient({
@@ -461,9 +529,12 @@ describe.skipIf(shouldSkip(!S3_ADDR, "s3", "TEAMSPEAK_S3_ADDR is not set"))(
           server: { id: 1 },
         });
         await query.connect();
-        locked = await createChannel(query, { name: `ts-js-s3-locked-${RUN}` });
+        locked = await createChannel(query, {
+          name: `ts-js-s3-locked-${RUN}`,
+          isPermanent: true,
+        });
         // The fixture gives every client 100 of each file power.
-        for (const power of ["upload", "download", "delete", "rename"]) {
+        for (const power of ["upload", "download", "delete", "rename", "browse"]) {
           await addChannelPermission(
             query,
             locked,
@@ -471,17 +542,30 @@ describe.skipIf(shouldSkip(!S3_ADDR, "s3", "TEAMSPEAK_S3_ADDR is not set"))(
             200,
           );
         }
-        noDirectories = await createChannel(query, { name: `ts-js-s3-nodirs-${RUN}` });
+        noDirectories = await createChannel(query, {
+          name: `ts-js-s3-nodirs-${RUN}`,
+          isPermanent: true,
+        });
         await addChannelPermission(
           query,
           noDirectories,
           permissionByName("i_ft_needed_directory_create_power"),
           200,
         );
+        noDelete = await createChannel(query, {
+          name: `ts-js-s3-nodelete-${RUN}`,
+          isPermanent: true,
+        });
+        await addChannelPermission(
+          query,
+          noDelete,
+          permissionByName("i_ft_needed_file_delete_power"),
+          200,
+        );
       });
 
       afterAll(async () => {
-        for (const channel of [locked, noDirectories]) {
+        for (const channel of [locked, noDirectories, noDelete]) {
           if (channel !== undefined)
             await deleteChannel(query, channel, { force: true }).catch(() => {});
         }
@@ -539,6 +623,38 @@ describe.skipIf(shouldSkip(!S3_ADDR, "s3", "TEAMSPEAK_S3_ADDR is not set"))(
         expect((batch as ServerError).code).toBe(2568);
       });
 
+      it("refuses a list without browse power with 2568", async () => {
+        const error = await listS3Files(client, locked).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ServerError);
+        expect((error as ServerError).code).toBe(2568);
+        expect((error as ServerError).failedPermissionID).toBe(249);
+      });
+
+      it("needs delete power to replace an existing file on upload or rename", async () => {
+        await uploadS3File(client, noDelete, "/existing.txt", Buffer.from("v1"));
+        await uploadS3File(client, noDelete, "/source.txt", Buffer.from("src"));
+
+        const uploadReplace = await initS3FileUpload(client, noDelete, "/existing.txt", 2n).catch(
+          (e: unknown) => e,
+        );
+        expect(uploadReplace).toBeInstanceOf(ServerError);
+        expect((uploadReplace as ServerError).code).toBe(2049);
+
+        const renameReplace = await renameS3File(
+          client,
+          noDelete,
+          "/source.txt",
+          "/existing.txt",
+        ).catch((e: unknown) => e);
+        expect(renameReplace).toBeInstanceOf(ServerError);
+        expect((renameReplace as ServerError).code).toBe(2568);
+        expect((renameReplace as ServerError).failedPermissionID).toBe(245);
+
+        // Renaming to a path that does not exist yet still succeeds without delete power.
+        await renameS3File(client, noDelete, "/source.txt", "/fresh.txt");
+        expect(await paths(client, noDelete)).toContain("/fresh.txt");
+      });
+
       // ServerQuery has no presigned URLs to hand out.
       it("is not served over WebQuery", async () => {
         const error = await query
@@ -550,83 +666,6 @@ describe.skipIf(shouldSkip(!S3_ADDR, "s3", "TEAMSPEAK_S3_ADDR is not set"))(
     });
   },
 );
-
-describe.skipIf(
-  shouldSkip(!UNCHECKED_ADDR, "s3-unchecked", "TEAMSPEAK_S3_UNCHECKED_ADDR is not set"),
-)("S3 renames on a storage that takes the server's copy — live", () => {
-  let client: Client;
-  let cid: ChannelID;
-  const dir = `/ts-js-${RUN}`;
-
-  beforeAll(async () => {
-    trustLabs();
-    client = await connect(
-      UNCHECKED_ADDR!,
-      process.env["TEAMSPEAK_S3_UNCHECKED_SERVER_PASSWORD"] ?? "",
-      `ts-js-s3u-${RUN}`,
-    );
-    cid = client.channelID;
-  });
-
-  afterAll(async () => {
-    for (const path of await paths(client, cid).catch(() => [])) {
-      if (path.startsWith(`${dir}/`)) await deleteS3File(client, cid, path).catch(() => {});
-    }
-    await client?.disconnect();
-  });
-
-  it("moves a file, which the list shows at once", async () => {
-    await uploadS3File(client, cid, `${dir}/a.txt`, Buffer.from("content of a"));
-    await renameS3File(client, cid, `${dir}/a.txt`, `${dir}/sub/renamed.txt`);
-    const listed = await paths(client, cid);
-    expect(listed).toContain(`${dir}/sub/renamed.txt`);
-    expect(listed).not.toContain(`${dir}/a.txt`);
-    expect(
-      Buffer.from(await downloadS3File(client, cid, `${dir}/sub/renamed.txt`)).toString(),
-    ).toBe("content of a");
-  });
-
-  it("replaces a file at the new path", async () => {
-    await uploadS3File(client, cid, `${dir}/from.txt`, Buffer.from("from"));
-    await uploadS3File(client, cid, `${dir}/to.txt`, Buffer.from("to"));
-    await renameS3File(client, cid, `${dir}/from.txt`, `${dir}/to.txt`);
-    expect(Buffer.from(await downloadS3File(client, cid, `${dir}/to.txt`)).toString()).toBe("from");
-  });
-
-  it("reports a rename of a file that is not there, or onto itself", async () => {
-    await expect(
-      renameS3File(client, cid, `${dir}/missing.txt`, `${dir}/x.txt`),
-    ).rejects.toBeInstanceOf(S3TransferError);
-    await uploadS3File(client, cid, `${dir}/self.txt`, Buffer.from("self"));
-    await expect(
-      renameS3File(client, cid, `${dir}/self.txt`, `${dir}/self.txt`),
-    ).rejects.toBeInstanceOf(S3TransferError);
-  });
-
-  // One answer for the batch, the last rename's.
-  it("answers a batch for its last rename alone", async () => {
-    await uploadS3File(client, cid, `${dir}/b1.txt`, Buffer.from("b1"));
-    await renameS3Files(client, cid, [
-      { oldPath: `${dir}/nothing.txt`, newPath: `${dir}/n1.txt` },
-      { oldPath: `${dir}/b1.txt`, newPath: `${dir}/batch/b1.txt` },
-    ]);
-    expect(await paths(client, cid)).toContain(`${dir}/batch/b1.txt`);
-
-    await uploadS3File(client, cid, `${dir}/b2.txt`, Buffer.from("b2"));
-    const error = await renameS3Files(client, cid, [
-      { oldPath: `${dir}/b2.txt`, newPath: `${dir}/batch/b2.txt` },
-      { oldPath: `${dir}/nothing.txt`, newPath: `${dir}/n2.txt` },
-    ]).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(S3TransferError);
-    // The earlier rename was done all the same; the list catches up a moment later.
-    let listed: string[] = [];
-    for (let attempt = 0; attempt < 20 && !listed.includes(`${dir}/batch/b2.txt`); attempt++) {
-      await sleep(250);
-      listed = await paths(client, cid);
-    }
-    expect(listed).toContain(`${dir}/batch/b2.txt`);
-  });
-});
 
 describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
   "S3 file transfer on a server without it — live",

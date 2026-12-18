@@ -11,13 +11,9 @@
 #             <bucket>.s3.localhost, with a certificate from a CA made here
 #   server    a TeamSpeak 6 server with S3 file transfer on, trusting that CA
 #
-# The storage is RustFS, which checks every request's signature as S3 does.
-# S3_LAB_STORAGE=s3mock starts S3Mock instead, which checks none: TeamSpeak 6
-# 6.0.0-beta13.1 copies a file it renames with an x-amz-copy-source header it
-# does not sign, which a storage that checks signatures refuses (measured with
-# RustFS, versitygw, SeaweedFS and CloudServer), so the tests of a rename that
-# succeeds need this one. Run it with other ports and S3_LAB_PREFIX, beside the
-# first.
+# The storage is RustFS, which checks every request's AWS SigV4 signature as
+# real S3 does (including server-side CopyObject for renames, fixed in
+# TeamSpeak 6 6.0.0-beta15).
 #
 # The server signs URLs for <bucket>.s3.localhost:<storage port> and reaches
 # the storage there itself, so the front is published on the same port and the
@@ -32,11 +28,9 @@
 #   TEAMSPEAK_S3_QUERY_URL        its WebQuery, for the tests that need an
 #   TEAMSPEAK_S3_QUERY_API_KEY    admin to set permissions
 #
-# With S3Mock the names start TEAMSPEAK_S3_UNCHECKED_ instead.
-#
-# Measured on TeamSpeak 6 6.0.0-beta13.1, two things decide whether the server
-# reaches the storage at all. It trusts certificates from
-# /etc/ssl/certs/ca-certificates.crt alone (not SSL_CERT_FILE, not a hashed
+# Measured on TeamSpeak 6 (6.0.0-beta13.1 through 6.0.0-beta15), two things
+# decide whether the server reaches the storage at all. It trusts certificates
+# from /etc/ssl/certs/ca-certificates.crt alone (not SSL_CERT_FILE, not a hashed
 # link), so the CA is appended to the image's own bundle. And it addresses
 # the bucket as a virtual host, so the storage must know its domain and the
 # front must pass the Host header, port included, as the server signed it.
@@ -53,15 +47,10 @@ here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$dir"
 dir="$(cd "$dir" && pwd)"
 
-storage="${S3_LAB_STORAGE:-rustfs}"
-case "$storage" in
-  rustfs) env_prefix=TEAMSPEAK_S3 ;;
-  s3mock) env_prefix=TEAMSPEAK_S3_UNCHECKED ;;
-  *) echo "S3_LAB_STORAGE is rustfs or s3mock, not $storage" >&2; exit 1 ;;
-esac
+env_prefix=TEAMSPEAK_S3
 prefix="${S3_LAB_PREFIX:-ts-s3}"
 ts6_image="${TS6_IMAGE:-$("$here/ci-image.sh" ts6)}"
-storage_image="${S3_STORAGE_IMAGE:-$("$here/ci-image.sh" "$storage")}"
+storage_image="${S3_STORAGE_IMAGE:-$("$here/ci-image.sh" rustfs)}"
 nginx_image="${NGINX_IMAGE:-$("$here/ci-image.sh" nginx)}"
 voice_port="${S3_LAB_VOICE_PORT:-9989}"
 query_port="${S3_LAB_QUERY_PORT:-10082}"
@@ -107,25 +96,14 @@ docker rm -f "$prefix-server" "$prefix-front" "$prefix-storage" >/dev/null 2>&1 
 docker network rm "$network" >/dev/null 2>&1 || true
 docker network create "$network" >/dev/null
 
-if [ "$storage" = rustfs ]; then
-  docker run -d --name "$prefix-storage" --network "$network" \
-    -e RUSTFS_ACCESS_KEY="$access_key" -e RUSTFS_SECRET_KEY="$secret_key" \
-    -e RUSTFS_ADDRESS=:9000 -e RUSTFS_VOLUMES=/data -e RUSTFS_SERVER_DOMAINS="$domain" \
-    "$storage_image" >/dev/null
-  # The server signs the Host it sends, port included.
-  upstream="set \$storage http://$prefix-storage:9000;
+docker run -d --name "$prefix-storage" --network "$network" \
+  -e RUSTFS_ACCESS_KEY="$access_key" -e RUSTFS_SECRET_KEY="$secret_key" \
+  -e RUSTFS_ADDRESS=:9000 -e RUSTFS_VOLUMES=/data -e RUSTFS_SERVER_DOMAINS="$domain" \
+  "$storage_image" >/dev/null
+# The server signs the Host it sends, port included.
+upstream="set \$storage http://$prefix-storage:9000;
       proxy_pass \$storage;
       proxy_set_header Host \$http_host;"
-else
-  docker run -d --name "$prefix-storage" --network "$network" \
-    -e COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS="$bucket" \
-    "$storage_image" >/dev/null
-  # S3Mock takes the bucket in the path, and checks no signature to break.
-  upstream="set \$storage http://$prefix-storage:9090;
-      rewrite ^(.*)\$ /$bucket\$1 break;
-      proxy_pass \$storage;
-      proxy_set_header Host $prefix-storage:9090;"
-fi
 
 cat > "$dir/nginx.conf" <<NGINX
 events {}
@@ -153,15 +131,12 @@ docker run -d --name "$prefix-front" --network "$network" \
   -v "$dir/nginx.conf:/etc/nginx/nginx.conf:ro" \
   "$nginx_image" >/dev/null
 
-# The bucket, made through the front as the server will reach it; S3Mock made
-# its own, which a listing shows.
-method=PUT
-[ "$storage" = s3mock ] && method=GET
+# The bucket, made through the front as the server will reach it.
 for i in $(seq 1 60); do
   status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$dir/ca.pem" \
     --resolve "$bucket.$domain:$storage_port:127.0.0.1" \
     --aws-sigv4 "aws:amz:$region:s3" --user "$access_key:$secret_key" \
-    -X "$method" "https://$bucket.$domain:$storage_port/" 2>/dev/null || true)
+    -X PUT "https://$bucket.$domain:$storage_port/" 2>/dev/null || true)
   [ "$status" = 200 ] && break
   sleep 1
 done
