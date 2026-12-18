@@ -479,7 +479,7 @@ A presigned URL is a bearer credential for its file until it expires (300 second
 
 ### Renaming
 
-The server renames a file by copying it in the storage and deleting the old one; a file already at the new path is replaced, and there is no move to another channel. On TeamSpeak 6 6.0.0-beta13.1 the server's copy request carries an `x-amz-copy-source` header it does not sign, and a storage that checks request signatures refuses it — measured with RustFS, versitygw, SeaweedFS and CloudServer, as S3's own rules have it. The rename then fails (`renameS3File` rejects with an `S3TransferError`) and the file stays where it was. On a storage that takes the copy, it works. A batch is answered once, for its last rename: `renameS3Files` resolves when that one was done and rejects when it was not, whatever became of the others.
+The server renames a file by copying it in the storage and deleting the old one; a file already at the new path is replaced (requiring delete power from TeamSpeak 6 6.0.0-beta15 on), and there is no move to another channel. TeamSpeak 6 6.0.0-beta15 signs the copy request properly, so renames work on signature-verifying storages such as RustFS (earlier `6.0.0-beta13.1` / `beta14` servers left `x-amz-copy-source` unsigned, causing signature-checking storages to refuse the copy). Renaming a path onto itself is refused with `ServerError` 2054 on 6.0.0-beta15+, and a missing source rejects with `S3TransferError`. A batch is answered once, for its last rename: `renameS3Files` resolves when that one was done and rejects when it was not, whatever became of the others.
 
 ### Avatars and icons (S3)
 
@@ -492,7 +492,7 @@ The server renames a file by copying it in the storage and deleting the old one;
 
 ### Errors
 
-A refusal by the server is the `ServerError` it sends: 2049 (invalid file permissions) for an upload or download without the power, 2568 for a delete or a rename without it. A failed storage request, an egress guard refusal, or a server that reports its own request to the storage failed is an `S3TransferError` (which extends `TeamspeakError` directly) carrying the HTTP `status` and the storage's error `code` when there was an answer.
+A refusal by the server is the `ServerError` it sends: 2049 (invalid file permissions) for an upload or download without the power (or replacing an existing file on upload without delete power on 6.0.0-beta15+), 2568 (insufficient client permissions) for a list without browse power, a delete or rename without the power, or renaming onto an existing file without delete power, and 2054 (invalid file path) for server-disallowed characters or renaming a path onto itself. A failed storage request, an egress guard refusal, or a server that reports its own request to the storage failed is an `S3TransferError` (which extends `TeamspeakError` directly) carrying the HTTP `status` and the storage's error `code` when there was an answer.
 
 ## Identity
 

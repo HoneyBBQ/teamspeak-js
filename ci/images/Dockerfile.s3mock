@@ -1,4 +1,0 @@
-# A storage that checks no request signatures, for the live tests of an S3
-# rename that succeeds: scripts/s3-lab.sh starts it with S3_LAB_STORAGE=s3mock.
-# Dependabot reads this file and moves the tag and digest together.
-FROM adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
