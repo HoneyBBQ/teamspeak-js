@@ -12,9 +12,6 @@
  *   source /tmp/ts3-fixture.env && pnpm vitest run src/query/audit-fields.integration.test.ts --reporter=verbose
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   GroupType,
@@ -34,7 +31,6 @@ import {
   listChannels,
   listClientDatabase,
   listServers,
-  listServerGroups,
   listTempPasswords,
   moveClient,
   NoDataError,
@@ -57,87 +53,44 @@ import type {
   ServerGroupID,
   NotificationEvent,
 } from "@honeybbq/teamspeak";
-import { Client } from "@honeybbq/teamspeak/client";
-import { generateIdentitySync } from "@honeybbq/teamspeak/client";
+import { Client, generateIdentitySync } from "@honeybbq/teamspeak/client";
 import { QueryClient } from "@honeybbq/teamspeak/query";
 import type { QueryClientOptions } from "@honeybbq/teamspeak/query";
-import { connectSsh, sshQuery } from "@honeybbq/teamspeak/query";
-import { tcpQuery } from "@honeybbq/teamspeak/query";
-import { webQuery } from "@honeybbq/teamspeak/query";
+import {
+  CONNECT_TIMEOUT_MS,
+  DEFAULT_CHANNEL,
+  EVENTS,
+  HAS_ADMIN_QUERY,
+  LiveSession,
+  NO_VOICE,
+  QUERY_KIND,
+  SERVER_FAMILY,
+  SERVER_PASSWORD,
+  SSH_PORT,
+  VOICE_ADDR as ADDR,
+  adminQueryOptions,
+  connectVoice,
+  openAdminQuery,
+  optionsFor,
+  sleep,
+} from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
-const FAMILY = process.env["TEAMSPEAK_QUERY_FAMILY"] ?? "";
-const QUERY_KIND = process.env["TEAMSPEAK_QUERY_KIND"];
-const SSH_PORT = Number(process.env["TEAMSPEAK_QUERY_SSH_PORT"] ?? "0");
-const SSH_HOST = process.env["TEAMSPEAK_QUERY_SSH_HOST"] ?? "127.0.0.1";
-const HAS_ADMIN = QUERY_KIND === "tcp" || QUERY_KIND === "web";
+const FAMILY = SERVER_FAMILY;
 const HAS_EVENTS = QUERY_KIND === "tcp" || SSH_PORT > 0;
-const SKIP = !ADDR || !HAS_ADMIN || !HAS_EVENTS;
+const SKIP = NO_VOICE || !HAS_ADMIN_QUERY || !HAS_EVENTS;
 const RUN = Date.now().toString(36).slice(-5);
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-function adminOptions(): QueryClientOptions {
-  if (QUERY_KIND === "web") {
-    return {
-      transport: webQuery({
-        url: process.env["TEAMSPEAK_QUERY_URL"] ?? "",
-        apiKey: process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "",
-      }),
-      server: { id: 1 },
-    };
-  }
-  return {
-    transport: tcpQuery({
-      host: process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1",
-      port: Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011"),
-      login: {
-        name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
-        password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
-      },
-    }),
-    server: { id: 1 },
-    nickname: `ts-js-af-admin-${RUN}`,
-  };
-}
-
-/** A query client that receives events: raw TCP when the fixture has it, SSH against the key the server presents otherwise. */
+/** A query client that receives events: raw TCP when the fixture has it, SSH against the server's key otherwise. */
 async function eventOptions(
-  scratch: string,
-  categories: QueryClientOptions["events"],
+  session: LiveSession,
+  categories: NonNullable<QueryClientOptions["events"]>,
 ): Promise<QueryClientOptions> {
-  if (QUERY_KIND === "tcp") return { ...adminOptions(), events: categories };
-  let presented: { keyType: string; key: Uint8Array } | undefined;
-  await connectSsh({
-    host: SSH_HOST,
-    port: SSH_PORT,
-    username: process.env["TEAMSPEAK_QUERY_SSH_USER"] ?? "",
-    password: process.env["TEAMSPEAK_QUERY_SSH_PASSWORD"] ?? "",
-    hostKey: (key) => {
-      presented = key;
-      throw new Error("recorded, and not trusted yet");
-    },
-  }).catch(() => {});
-  if (presented === undefined) throw new Error("the SSH server sent no key");
-  const knownHosts = join(scratch, "known_hosts");
-  writeFileSync(
-    knownHosts,
-    `[${SSH_HOST}]:${SSH_PORT} ${presented.keyType} ${Buffer.from(presented.key).toString("base64")}\n`,
-  );
-  return {
-    transport: sshQuery({
-      host: SSH_HOST,
-      port: SSH_PORT,
-      username: process.env["TEAMSPEAK_QUERY_SSH_USER"] ?? "",
-      password: process.env["TEAMSPEAK_QUERY_SSH_PASSWORD"] ?? "",
-      knownHosts,
-    }),
-    server: { id: 1 },
-    nickname: `ts-js-af-ev-${RUN}`,
-    events: categories,
-  };
+  if (QUERY_KIND === "tcp") {
+    return { ...adminQueryOptions(`ts-js-af-ev-${RUN}`), events: categories };
+  }
+  const knownHosts = await session.ensureKnownHosts();
+  return optionsFor("ssh", knownHosts, `ts-js-af-ev-${RUN}`, categories);
 }
 
 async function makeChannel(
@@ -178,42 +131,25 @@ function collect<T>(subscribe: (listener: (e: T) => void) => () => void): {
 describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisioned"))(
   "Audit fields and events — live",
   () => {
-    const scratch = mkdtempSync(join(tmpdir(), "audit-fields-"));
+    const session = new LiveSession();
     let admin: QueryClient;
     let events: QueryClient;
     let privileged: Client;
     let plain: Client;
     const channels: ChannelID[] = [];
 
-    async function connectVoice(nick: string, privilegeKey = ""): Promise<Client> {
-      const c = new Client(generateIdentitySync(8), ADDR!, `${nick}-${RUN}`, {
-        serverPassword: SERVER_PASSWORD,
-        defaultChannel: DEFAULT_CHANNEL,
-        privilegeKey,
-      });
-      await c.connect({ signal: AbortSignal.timeout(15_000) });
-      await sleep(2_200);
-      return c;
-    }
+    const openVoice = (nick: string, privilegeKey = ""): Promise<Client> =>
+      connectVoice(`${nick}-${RUN}`, { privilegeKey });
 
     beforeAll(async () => {
-      admin = new QueryClient(adminOptions());
-      await admin.connect({ signal: AbortSignal.timeout(15_000) });
-      events = new QueryClient(
-        await eventOptions(scratch, {
-          categories: ["server", "channel", "textserver", "textchannel", "textprivate"],
-        }),
-      );
-      await events.connect({ signal: AbortSignal.timeout(15_000) });
-      const group = (await listServerGroups(admin)).find(
-        (g) => g.name === "Server Admin" && g.type === GroupType.Regular,
-      );
-      if (group === undefined) throw new Error("the server has no Server Admin group");
-      privileged = await connectVoice(
-        "ts-js-afp",
-        await addPrivilegeKey(admin, { serverGroupID: group.id }),
-      );
-      plain = await connectVoice("ts-js-afq");
+      admin = await openAdminQuery(`ts-js-af-admin-${RUN}`);
+      events = new QueryClient(await eventOptions(session, EVENTS));
+      await events.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
+      privileged = await connectVoice(`ts-js-afp-${RUN}`, {
+        admin,
+        groupName: /^Server Admin$/,
+      });
+      plain = await openVoice("ts-js-afq");
     }, 90_000);
 
     afterAll(async () => {
@@ -222,7 +158,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
       for (const id of channels) await deleteChannel(admin, id, { force: true }).catch(() => {});
       await events?.disconnect().catch(() => {});
       await admin?.disconnect().catch(() => {});
-      rmSync(scratch, { recursive: true, force: true });
+      await session.close();
     }, 30_000);
 
     it("a move names the channel it came from, from cfid or else the roster, and a leave names both", async () => {
@@ -244,7 +180,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
       console.log("leave from/target:", left.fromChannelID, left.targetChannelID);
       expect(left.fromChannelID).toBe(target);
       expect(left.targetChannelID).toBe(0n);
-      plain = await connectVoice("ts-js-afq");
+      plain = await openVoice("ts-js-afq");
     }, 60_000);
 
     it("a closed private chat reaches the voice client as clientChatClosed", async () => {
@@ -404,7 +340,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
     it.skipIf(shouldSkip(FAMILY !== "ts6", "ts6-only", "TS6 audit fields require TS6"))(
       "a ban update reaches notification with its name when bans is registered",
       async () => {
-        const bans = new QueryClient(await eventOptions(scratch, { categories: ["bans"] }));
+        const bans = new QueryClient(await eventOptions(session, { categories: ["bans"] }));
         await bans.connect({ signal: AbortSignal.timeout(15_000) });
         try {
           const raw = collect<NotificationEvent>((l) => bans.on("notification", l));
@@ -423,7 +359,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
     );
 
     it("the tokenused category registers on both servers and delivers notifytokenused", async () => {
-      const used = new QueryClient(await eventOptions(scratch, { categories: ["tokenused"] }));
+      const used = new QueryClient(await eventOptions(session, { categories: ["tokenused"] }));
       await used.connect({ signal: AbortSignal.timeout(15_000) });
       let joiner: Client | undefined;
       let group: ServerGroupID | undefined;
@@ -431,7 +367,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
         const seen = collect<NotificationEvent>((l) => used.on("notification", l));
         group = await createServerGroup(admin, `af-tok-${RUN}`, GroupType.Regular);
         const token = await addPrivilegeKey(admin, { serverGroupID: group });
-        joiner = await connectVoice("ts-js-aft", token);
+        joiner = await openVoice("ts-js-aft", token);
         const note = await seen.next((n) => n.name === "notifytokenused");
         expect(Object.keys(note.params)).toEqual(
           expect.arrayContaining(["clid", "cldbid", "cluid", "token", "token1", "token2"]),

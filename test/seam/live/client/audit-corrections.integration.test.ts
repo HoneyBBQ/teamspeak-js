@@ -12,11 +12,9 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  GroupType,
   HostMessageMode,
   ServerExtension,
   addBan,
-  addPrivilegeKey,
   createChannel,
   deleteBan,
   deleteChannel,
@@ -27,48 +25,23 @@ import {
   listBans,
   listChannels,
   listClients,
-  listServerGroups,
   NoDataError,
 } from "@honeybbq/teamspeak";
 import type { BanID, ChannelID, CommandExecutor } from "@honeybbq/teamspeak";
-import { Client } from "@honeybbq/teamspeak/client";
-import { generateIdentitySync } from "@honeybbq/teamspeak/client";
-import { QueryClient, tcpQuery, webQuery } from "@honeybbq/teamspeak/query";
-import type { QueryClientOptions } from "@honeybbq/teamspeak/query";
+import type { Client } from "@honeybbq/teamspeak/client";
+import type { QueryClient } from "@honeybbq/teamspeak/query";
+import {
+  HAS_ADMIN_QUERY,
+  NO_VOICE,
+  SERVER_FAMILY,
+  connectVoice,
+  openAdminQuery,
+} from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
-const FAMILY = process.env["TEAMSPEAK_QUERY_FAMILY"] ?? "";
-const QUERY_KIND = process.env["TEAMSPEAK_QUERY_KIND"];
-const HAS_ADMIN = QUERY_KIND === "tcp" || QUERY_KIND === "web";
-const SKIP = !ADDR || !HAS_ADMIN;
+const FAMILY = SERVER_FAMILY;
+const SKIP = NO_VOICE || !HAS_ADMIN_QUERY;
 const RUN = Date.now().toString(36).slice(-5);
-
-function adminOptions(): QueryClientOptions {
-  if (QUERY_KIND === "web") {
-    return {
-      transport: webQuery({
-        url: process.env["TEAMSPEAK_QUERY_URL"] ?? "",
-        apiKey: process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "",
-      }),
-      server: { id: 1 },
-    };
-  }
-  return {
-    transport: tcpQuery({
-      host: process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1",
-      port: Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011"),
-      login: {
-        name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
-        password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
-      },
-    }),
-    server: { id: 1 },
-    nickname: `ts-js-ac-admin-${RUN}`,
-  };
-}
 
 /** `channelcreate` has answered with no data on a success; the channel is then looked up by name. */
 async function makeChannel(q: CommandExecutor, name: string): Promise<ChannelID> {
@@ -91,19 +64,8 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR or admin query i
     const bans: BanID[] = [];
 
     beforeAll(async () => {
-      admin = new QueryClient(adminOptions());
-      await admin.connect({ signal: AbortSignal.timeout(15_000) });
-      const group = (await listServerGroups(admin)).find(
-        (g) => g.name === "Server Admin" && g.type === GroupType.Regular,
-      );
-      if (group === undefined) throw new Error("the server has no Server Admin group");
-      const token = await addPrivilegeKey(admin, { serverGroupID: group.id });
-      voice = new Client(generateIdentitySync(8), ADDR!, `ts-js-ac-${RUN}`, {
-        serverPassword: SERVER_PASSWORD,
-        defaultChannel: DEFAULT_CHANNEL,
-        privilegeKey: token,
-      });
-      await voice.connect({ signal: AbortSignal.timeout(15_000) });
+      admin = await openAdminQuery(`ts-js-ac-admin-${RUN}`);
+      voice = await connectVoice(`ts-js-ac-${RUN}`, { admin, groupName: /^Server Admin$/ });
     }, 60_000);
 
     afterAll(async () => {

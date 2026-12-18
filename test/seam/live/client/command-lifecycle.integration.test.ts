@@ -10,11 +10,9 @@
 import { describe, expect, it } from "vitest";
 import { NotConnectedError, type LineMiddleware } from "@honeybbq/teamspeak";
 import { Client, generateIdentitySync } from "@honeybbq/teamspeak/client";
+import { DEFAULT_CHANNEL, SERVER_PASSWORD, VOICE_ADDR as ADDR } from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
 const RUN = Date.now().toString(36).slice(-5);
 
 describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(

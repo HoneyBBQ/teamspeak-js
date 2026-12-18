@@ -11,15 +11,19 @@
 import { createConnection, type Socket } from "node:net";
 import { describe, expect, it } from "vitest";
 import { ErrorCode, ServerError } from "@honeybbq/teamspeak";
-import { QueryClient } from "@honeybbq/teamspeak/query";
-import { tcpQuery } from "@honeybbq/teamspeak/query";
+import { QueryClient, tcpQuery } from "@honeybbq/teamspeak/query";
+import {
+  CONNECT_TIMEOUT_MS,
+  LOGIN_NAME,
+  LOGIN_PASSWORD,
+  QUERY_HOST,
+  QUERY_KIND,
+  QUERY_PORT,
+  sleep,
+} from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
-const QUERY_KIND = process.env["TEAMSPEAK_QUERY_KIND"];
-const HOST = process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1";
-const PORT = Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011");
-const NAME = process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "";
-const PASSWORD = process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "";
+const HOST = QUERY_HOST || "127.0.0.1";
 
 describe.skipIf(
   shouldSkip(QUERY_KIND !== "tcp", "tcp-query-only", "raw TCP ServerQuery is not provisioned"),
@@ -36,8 +40,8 @@ describe.skipIf(
     const client = new QueryClient({
       transport: tcpQuery({
         host: HOST,
-        port: PORT,
-        login: { name: NAME, password: PASSWORD },
+        port: QUERY_PORT,
+        login: { name: LOGIN_NAME, password: LOGIN_PASSWORD },
         connect: (host, port) => {
           const socket = createConnection({ host, port });
           const attempt = ++dials;
@@ -60,12 +64,12 @@ describe.skipIf(
     const verdicts: Array<{ error: Error | undefined; willReconnect: boolean }> = [];
     client.on("disconnected", (event) => verdicts.push(event));
     try {
-      await client.connect({ signal: AbortSignal.timeout(15_000) });
+      await client.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
       first!.destroy(new Error("dropped for the test"));
       await expect
         .poll(() => verdicts.some((v) => !v.willReconnect), { timeout: 20_000 })
         .toBe(true);
-      await new Promise((r) => setTimeout(r, 1_000));
+      await sleep(1_000);
 
       expect(dials, "the first connection and one reconnect attempt").toBe(2);
       expect(attempts).toHaveLength(1);

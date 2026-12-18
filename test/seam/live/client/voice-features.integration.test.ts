@@ -48,107 +48,32 @@ import type {
   ServerGroupID,
 } from "@honeybbq/teamspeak";
 import {
-  Client,
   GroupWhisperScope,
   GroupWhisperType,
-  generateIdentitySync,
   muteClients,
   unmuteClients,
   verifyChannelPassword,
   verifyServerPassword,
+  type Client,
   type DatagramSocket,
-  type EventMap,
   type SocketFactory,
 } from "@honeybbq/teamspeak/client";
+import type { QueryClient } from "@honeybbq/teamspeak/query";
+import {
+  HAS_ADMIN_QUERY as HAS_ADMIN,
+  NO_VOICE as SKIP,
+  PASSWORD_CHANNEL,
+  PASSWORD_CHANNEL_PASSWORD,
+  SERVER_PASSWORD,
+  connectVoice,
+  nextEvent,
+  openAdminQuery,
+  pollUntil,
+  sleep,
+} from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
-import { QueryClient, tcpQuery, webQuery } from "@honeybbq/teamspeak/query";
-import type { QueryClientOptions } from "@honeybbq/teamspeak/query";
 
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
-const PASSWORD_CHANNEL = process.env["TEAMSPEAK_PASSWORD_CHANNEL"] ?? "";
-const PASSWORD_CHANNEL_PASSWORD = process.env["TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD"] ?? "";
-const QUERY_KIND = process.env["TEAMSPEAK_QUERY_KIND"];
-const HAS_ADMIN = QUERY_KIND === "tcp" || QUERY_KIND === "web";
-const SKIP = !ADDR;
-const EVENT_MS = 8_000;
 const RUN = Date.now().toString(36).slice(-5);
-
-function adminOptions(): QueryClientOptions {
-  if (QUERY_KIND === "web") {
-    return {
-      transport: webQuery({
-        url: process.env["TEAMSPEAK_QUERY_URL"] ?? "",
-        apiKey: process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "",
-      }),
-      server: { id: 1 },
-    };
-  }
-  return {
-    transport: tcpQuery({
-      host: process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1",
-      port: Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011"),
-      login: {
-        name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
-        password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
-      },
-    }),
-    server: { id: 1 },
-    nickname: `ts-js-vf-admin-${RUN}`,
-  };
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-/**
- * Connect a client to the shared channel. TeamSpeak's antiflood tolerates only
- * a few rapid connects from one address, so callers space them out.
- */
-async function connectClient(
-  nickname: string,
-  extra: Partial<ConstructorParameters<typeof Client>[3]> = {},
-): Promise<Client> {
-  const client = new Client(generateIdentitySync(8), ADDR!, nickname, {
-    serverPassword: SERVER_PASSWORD,
-    defaultChannel: DEFAULT_CHANNEL,
-    ...extra,
-  });
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await client.connect({ signal: AbortSignal.timeout(10_000) });
-      break;
-    } catch (error) {
-      if (attempt === 3) throw error;
-      await sleep(2_000);
-    }
-  }
-  await sleep(2_200);
-  return client;
-}
-
-/** Resolve with the first event of `name` that `match` accepts; reject when none arrives. */
-function nextEvent<K extends keyof EventMap>(
-  client: Client,
-  name: K,
-  match: (payload: EventMap[K]) => boolean,
-): Promise<EventMap[K]> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      off();
-      reject(new Error(`no ${name} event arrived`));
-    }, EVENT_MS);
-    const off = (client.on as (n: K, l: (p: EventMap[K]) => void) => () => void)(
-      name,
-      (payload) => {
-        if (!match(payload)) return;
-        clearTimeout(timer);
-        off();
-        resolve(payload);
-      },
-    );
-  });
-}
 
 /** Count the voice frames a client hears from now on. */
 function hear(client: Client): { count: () => number; reset: () => void; stop: () => void } {
@@ -175,12 +100,23 @@ async function makeServerGroup(q: CommandExecutor, name: string): Promise<Server
 
 const FRAME = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
 
-async function sendFrames(send: () => void, frames = 8): Promise<void> {
+/**
+ * Send voice frames and wait until `ready()` holds (for positive assertions) or
+ * for a short settle window (for negative assertions where 0 frames are expected).
+ */
+async function sendFrames(
+  send: () => void,
+  frames = 8,
+  options: { ready?: () => boolean; settleMs?: number } = {},
+): Promise<void> {
   for (let i = 0; i < frames; i++) {
     send();
     await sleep(20);
   }
-  await sleep(1_200);
+  if (options.ready !== undefined) {
+    await pollUntil(options.ready, 3_000);
+  }
+  await sleep(options.settleMs ?? (options.ready !== undefined ? 150 : 350));
 }
 
 describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
@@ -212,6 +148,8 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     };
     const clients: Client[] = [];
     let home: ChannelID;
+    let roomX: ChannelID | undefined;
+    let roomY: ChannelID | undefined;
 
     const adminExec = (): QueryClient => admin!;
     const idOf = (client: Client): ClientID => asClientID(client.clientID);
@@ -220,43 +158,46 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
 
     beforeAll(async () => {
       if (HAS_ADMIN) {
-        admin = new QueryClient(adminOptions());
-        await admin.connect({ signal: AbortSignal.timeout(15_000) });
+        admin = await openAdminQuery(`ts-js-vf-admin-${RUN}`);
+        roomX = await createChannel(admin, { name: `vf-x-${RUN}`, isPermanent: true });
+        roomY = await createChannel(admin, { name: `vf-y-${RUN}`, isPermanent: true });
       }
-      a = await connectClient(`ts-js-vfa-${RUN}`);
-      b = await connectClient(`ts-js-vfb-${RUN}`, { socketFactory: countingSocket });
-      c = await connectClient(`ts-js-vfc-${RUN}`);
+      a = await connectVoice(`ts-js-vfa-${RUN}`);
+      b = await connectVoice(`ts-js-vfb-${RUN}`, { socketFactory: countingSocket });
+      c = await connectVoice(`ts-js-vfc-${RUN}`);
       clients.push(a, b, c);
       home = a.channelID;
     }, 90_000);
 
     afterAll(async () => {
       for (const client of clients) await client.disconnect().catch(() => {});
+      if (admin) {
+        if (roomX !== undefined) await deleteChannel(admin, roomX, { force: true }).catch(() => {});
+        if (roomY !== undefined) await deleteChannel(admin, roomY, { force: true }).catch(() => {});
+      }
       await admin?.disconnect().catch(() => {});
     }, 30_000);
 
     /**
-     * Two permanent channels, b in the first and c in the second, with a left
-     * in the shared channel; so nothing a whispers can reach them by ordinary
-     * channel routing. Everything is put back afterwards.
+     * Place b in roomX and c in roomY, with a left in the shared channel so
+     * nothing a whispers can reach them by ordinary channel routing; move both
+     * back afterwards.
      */
     async function withRooms(
       run: (rooms: { x: ChannelID; y: ChannelID }) => Promise<void>,
     ): Promise<void> {
       const q = adminExec();
-      const x = await createChannel(q, { name: `vf-x-${RUN}`, isPermanent: true });
-      const y = await createChannel(q, { name: `vf-y-${RUN}`, isPermanent: true });
+      const x = roomX!;
+      const y = roomY!;
       try {
         await moveClient(q, idOf(b), x);
         await moveClient(q, idOf(c), y);
-        await sleep(800);
+        await pollUntil(() => b.channelID === x && c.channelID === y, 5_000);
         await run({ x, y });
       } finally {
         await moveClient(q, idOf(b), home).catch(() => {});
         await moveClient(q, idOf(c), home).catch(() => {});
-        await sleep(500);
-        await deleteChannel(q, x, { force: true }).catch(() => {});
-        await deleteChannel(q, y, { force: true }).catch(() => {});
+        await pollUntil(() => b.channelID === home && c.channelID === home, 5_000);
       }
     }
 
@@ -270,7 +211,9 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         await withRooms(async ({ x }) => {
           const hb = hear(b);
           const hc = hear(c);
-          await sendFrames(() => a.sendWhisper(FRAME, { channels: [x] }, Codec.OpusVoice));
+          await sendFrames(() => a.sendWhisper(FRAME, { channels: [x] }, Codec.OpusVoice), 8, {
+            ready: () => hb.count() > 0,
+          });
           hb.stop();
           hc.stop();
           console.log("channel whisper: b", hb.count(), "c", hc.count());
@@ -287,8 +230,10 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         await withRooms(async ({ x }) => {
           const hb = hear(b);
           const hc = hear(c);
-          await sendFrames(() =>
-            a.sendWhisper(FRAME, { channels: [x], clients: [idOf(c)] }, Codec.OpusVoice),
+          await sendFrames(
+            () => a.sendWhisper(FRAME, { channels: [x], clients: [idOf(c)] }, Codec.OpusVoice),
+            8,
+            { ready: () => hb.count() > 0 && hc.count() > 0, settleMs: 0 },
           );
           hb.stop();
           hc.stop();
@@ -315,12 +260,19 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
             await addClientToServerGroup(q, group, bDB);
             const hb = hear(b);
             const hc = hear(c);
-            await sendFrames(() =>
-              a.sendGroupWhisper(
-                FRAME,
-                { type: GroupWhisperType.ServerGroup, scope: GroupWhisperScope.AllChannels, group },
-                Codec.OpusVoice,
-              ),
+            await sendFrames(
+              () =>
+                a.sendGroupWhisper(
+                  FRAME,
+                  {
+                    type: GroupWhisperType.ServerGroup,
+                    scope: GroupWhisperScope.AllChannels,
+                    group,
+                  },
+                  Codec.OpusVoice,
+                ),
+              8,
+              { ready: () => hb.count() > 0 },
             );
             hb.stop();
             hc.stop();
@@ -349,19 +301,22 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
           const bDB = await dbidOf(b);
           try {
             await setClientChannelGroup(q, group, x, bDB);
-            await sleep(500);
+            await sleep(200);
             const hb = hear(b);
             const hc = hear(c);
-            await sendFrames(() =>
-              a.sendGroupWhisper(
-                FRAME,
-                {
-                  type: GroupWhisperType.ChannelGroup,
-                  scope: GroupWhisperScope.AllChannels,
-                  group,
-                },
-                Codec.OpusVoice,
-              ),
+            await sendFrames(
+              () =>
+                a.sendGroupWhisper(
+                  FRAME,
+                  {
+                    type: GroupWhisperType.ChannelGroup,
+                    scope: GroupWhisperScope.AllChannels,
+                    group,
+                  },
+                  Codec.OpusVoice,
+                ),
+              8,
+              { ready: () => hb.count() > 0 },
             );
             hb.stop();
             hc.stop();
@@ -382,12 +337,15 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         await withRooms(async () => {
           const hb = hear(b);
           const hc = hear(c);
-          await sendFrames(() =>
-            a.sendGroupWhisper(
-              FRAME,
-              { type: GroupWhisperType.AllClients, scope: GroupWhisperScope.AllChannels },
-              Codec.OpusVoice,
-            ),
+          await sendFrames(
+            () =>
+              a.sendGroupWhisper(
+                FRAME,
+                { type: GroupWhisperType.AllClients, scope: GroupWhisperScope.AllChannels },
+                Codec.OpusVoice,
+              ),
+            8,
+            { ready: () => hb.count() > 0 && hc.count() > 0, settleMs: 0 },
           );
           console.log("all clients, all channels: b", hb.count(), "c", hc.count());
           expect(hb.count()).toBeGreaterThan(0);
@@ -422,7 +380,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         try {
           token = await addPrivilegeKey(q, { serverGroupID: group, description: `vf-${RUN}` });
           expect((await listPrivilegeKeys(q)).some((k) => k.token === token)).toBe(true);
-          joiner = await connectClient(`ts-js-vfk-${RUN}`, { privilegeKey: token });
+          joiner = await connectVoice(`ts-js-vfk-${RUN}`, { privilegeKey: token });
           const dbid = await dbidOf(joiner);
           const groups = await getServerGroupsByClient(q, dbid);
           console.log(
@@ -447,7 +405,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
 
       beforeAll(async () => {
         const entered = nextEvent(a, "clientEnter", (ev) => ev.nickname.startsWith("ts-js-vfe-"));
-        e = await connectClient(`ts-js-vfe-${RUN}`, { metaData: `joined-${RUN}` });
+        e = await connectVoice(`ts-js-vfe-${RUN}`, { metaData: `joined-${RUN}` });
         eID = idOf(e);
         await entered.catch(() => undefined);
       }, 30_000);
@@ -490,10 +448,13 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       console.log("b's own round trip:", own);
       expect(own).toBeDefined();
 
-      // The first ask makes the server ask b; b answers; the second read sees it.
+      // The first ask makes the server ask b; b answers; poll until it arrives.
       await getClientConnectionInfo(a, idOf(b));
-      await sleep(1_500);
-      const info = await getClientConnectionInfo(a, idOf(b));
+      let info = await getClientConnectionInfo(a, idOf(b));
+      for (let i = 0; i < 30 && (info.pingMs <= 0 || info.sent.control.packets <= 0); i++) {
+        await sleep(100);
+        info = await getClientConnectionInfo(a, idOf(b));
+      }
       console.log("b's info as read by a:", JSON.stringify(info));
       expect(info.id).toBe(idOf(b));
       expect(info.pingMs).toBeGreaterThan(0);
@@ -510,12 +471,14 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
 
     it("muteClients — the server stops sending the muted client's voice to the muter alone, until unmuteClients", async () => {
       const heardByA = hear(a);
+      const heardByB = hear(b);
       const heardByC = hear(c);
-      const sendFromB = (): Promise<void> =>
-        sendFrames(() => b.sendVoice(FRAME, Codec.OpusVoice), 40);
       try {
         // Positive control: without it, a silent listener proves nothing.
-        await sendFromB();
+        await sendFrames(() => b.sendVoice(FRAME, Codec.OpusVoice), 12, {
+          ready: () => heardByA.count() > 0 && heardByC.count() > 0,
+          settleMs: 0,
+        });
         console.log("before mute: a", heardByA.count(), "c", heardByC.count());
         expect(heardByA.count()).toBeGreaterThan(0);
         expect(heardByC.count()).toBeGreaterThan(0);
@@ -523,27 +486,52 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         await muteClients(a, [idOf(b)]);
         heardByA.reset();
         heardByC.reset();
-        await sendFromB();
+        // Unmuted bystander c acts as the positive relay barrier while verifying a stays silent.
+        await sendFrames(() => b.sendVoice(FRAME, Codec.OpusVoice), 12, {
+          ready: () => heardByC.count() >= 5,
+          settleMs: 150,
+        });
         console.log("muted: a", heardByA.count(), "c", heardByC.count());
         expect(heardByA.count()).toBe(0);
         expect(heardByC.count()).toBeGreaterThan(0);
 
         await unmuteClients(a, [idOf(b)]);
         heardByA.reset();
-        await sendFromB();
+        await sendFrames(() => b.sendVoice(FRAME, Codec.OpusVoice), 12, {
+          ready: () => heardByA.count() > 0,
+          settleMs: 0,
+        });
         console.log("unmuted: a", heardByA.count());
         expect(heardByA.count()).toBeGreaterThan(0);
 
-        // Several clients in one command.
+        // Several clients in one command: b and c prove relay to each other while a hears neither.
         await muteClients(a, [idOf(b), idOf(c)]);
         heardByA.reset();
-        await sendFromB();
-        await sendFrames(() => c.sendVoice(FRAME, Codec.OpusVoice), 40);
-        console.log("both muted: a", heardByA.count());
+        heardByB.reset();
+        heardByC.reset();
+        await sendFrames(() => b.sendVoice(FRAME, Codec.OpusVoice), 10, {
+          ready: () => heardByC.count() >= 3,
+          settleMs: 100,
+        });
+        await sendFrames(() => c.sendVoice(FRAME, Codec.OpusVoice), 10, {
+          ready: () => heardByB.count() >= 3,
+          settleMs: 150,
+        });
+        console.log(
+          "both muted: a",
+          heardByA.count(),
+          "b",
+          heardByB.count(),
+          "c",
+          heardByC.count(),
+        );
         expect(heardByA.count()).toBe(0);
+        expect(heardByB.count()).toBeGreaterThan(0);
+        expect(heardByC.count()).toBeGreaterThan(0);
       } finally {
         await unmuteClients(a, [idOf(b), idOf(c)]).catch(() => {});
         heardByA.stop();
+        heardByB.stop();
         heardByC.stop();
       }
     }, 60_000);
@@ -554,9 +542,13 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         if (e.clientID === idOf(b)) lengths.push(e.data.length);
       });
       try {
-        await sendFrames(() => b.sendVoice(FRAME, Codec.OpusVoice), 5);
+        for (let i = 0; i < 5; i++) {
+          b.sendVoice(FRAME, Codec.OpusVoice);
+          await sleep(20);
+        }
         b.sendVoice(new Uint8Array(0), Codec.OpusVoice);
-        await sleep(1_200);
+        await pollUntil(() => lengths.length >= 6, 3_000);
+        await sleep(80);
         expect(lengths).toEqual([8, 8, 8, 8, 8, 0]);
       } finally {
         stop();

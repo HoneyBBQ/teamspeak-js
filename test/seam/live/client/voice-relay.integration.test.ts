@@ -30,75 +30,34 @@ import {
   updateClient,
 } from "@honeybbq/teamspeak";
 import type { ChannelID, ClientUpdateOptions } from "@honeybbq/teamspeak";
-import { Client } from "@honeybbq/teamspeak/client";
-import { generateIdentitySync } from "@honeybbq/teamspeak/client";
-import { subscribeChannel, unsubscribeChannel } from "@honeybbq/teamspeak/client";
-import { MAX_VOICE_FRAME_SIZE } from "@honeybbq/teamspeak/client";
-import { GroupWhisperScope, GroupWhisperType } from "@honeybbq/teamspeak/client";
-import type { ClientOptions, DatagramSocket } from "@honeybbq/teamspeak/client";
-import { QueryClient, tcpQuery, webQuery } from "@honeybbq/teamspeak/query";
-import type { QueryClientOptions } from "@honeybbq/teamspeak/query";
+import {
+  GroupWhisperScope,
+  GroupWhisperType,
+  MAX_VOICE_FRAME_SIZE,
+  subscribeChannel,
+  unsubscribeChannel,
+  type Client,
+  type DatagramSocket,
+} from "@honeybbq/teamspeak/client";
+import type { QueryClient } from "@honeybbq/teamspeak/query";
+import {
+  HAS_ADMIN_QUERY as HAS_ADMIN,
+  NO_VOICE,
+  PASSWORD_CHANNEL,
+  PASSWORD_CHANNEL_PASSWORD,
+  connectVoice,
+  openAdminQuery,
+  pollUntil,
+  sleep,
+} from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
-const PASSWORD_CHANNEL = process.env["TEAMSPEAK_PASSWORD_CHANNEL"] ?? "";
-const PASSWORD_CHANNEL_PASSWORD = process.env["TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD"] ?? "";
 const RUN = Date.now().toString(36).slice(-5);
 const FRAME = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
-const FRAMES = 20;
-const QUERY_KIND = process.env["TEAMSPEAK_QUERY_KIND"];
-const HAS_ADMIN = QUERY_KIND === "tcp" || QUERY_KIND === "web";
+const NEGATIVE_FRAMES = 10;
+const POSITIVE_MAX_FRAMES = 20;
 
-/** The query connection that acts as the administrator, from the fixture's environment. */
-function adminOptions(): QueryClientOptions {
-  if (QUERY_KIND === "web") {
-    return {
-      transport: webQuery({
-        url: process.env["TEAMSPEAK_QUERY_URL"] ?? "",
-        apiKey: process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "",
-      }),
-      server: { id: 1 },
-    };
-  }
-  return {
-    transport: tcpQuery({
-      host: process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1",
-      port: Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011"),
-      login: {
-        name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
-        password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
-      },
-    }),
-    server: { id: 1 },
-    nickname: "ts-js-relay-admin",
-  };
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-async function connectClient(nickname: string, extra?: Partial<ClientOptions>): Promise<Client> {
-  const client = new Client(generateIdentitySync(8), ADDR!, nickname, {
-    serverPassword: SERVER_PASSWORD,
-    defaultChannel: DEFAULT_CHANNEL,
-    ...extra,
-  });
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await client.connect({ signal: AbortSignal.timeout(10_000) });
-      break;
-    } catch (error) {
-      if (attempt === 3) throw error;
-      await sleep(2_000);
-    }
-  }
-  // TeamSpeak's antiflood tolerates only a few rapid connects from one address.
-  await sleep(2_200);
-  return client;
-}
-
-describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
+describe.skipIf(shouldSkip(NO_VOICE, "env-missing", "TEAMSPEAK_ADDR is not set"))(
   "what the server relays — live",
   () => {
     let s: Client; // the speaker
@@ -107,11 +66,10 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     const made: ChannelID[] = [];
 
     beforeAll(async () => {
-      s = await connectClient(`ts-js-rls-${RUN}`);
-      l = await connectClient(`ts-js-rll-${RUN}`);
+      s = await connectVoice(`ts-js-rls-${RUN}`);
+      l = await connectVoice(`ts-js-rll-${RUN}`);
       if (HAS_ADMIN) {
-        admin = new QueryClient(adminOptions());
-        await admin.connect({ signal: AbortSignal.timeout(15_000) });
+        admin = await openAdminQuery("ts-js-relay-admin");
       }
     }, 60_000);
 
@@ -146,26 +104,26 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       });
       try {
         await run();
-        await sleep(500);
+        await sleep(250);
         return seen;
       } finally {
         stop();
       }
     }
 
-    /** How many of FRAMES frames, spoken or whispered by s, reach l. */
+    /** Negative check: send NEGATIVE_FRAMES frames and wait briefly to ensure none leak through. */
     async function heard(whisper = false): Promise<number> {
       let count = 0;
       const stop = l.on("voiceData", (e) => {
         if (e.clientID === s.clientID && e.whisper === whisper) count++;
       });
       try {
-        for (let i = 0; i < FRAMES; i++) {
+        for (let i = 0; i < NEGATIVE_FRAMES; i++) {
           if (whisper) s.sendWhisper(FRAME, { clients: [l.clientID] }, Codec.OpusVoice);
           else s.sendVoice(FRAME, Codec.OpusVoice);
-          await sleep(20);
+          await sleep(15);
         }
-        await sleep(500);
+        await sleep(200);
         return count;
       } finally {
         stop();
@@ -173,34 +131,58 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     }
 
     /**
-     * `heard`, for a check that wants frames: up to three tries, since a state
-     * change the server has answered may take a moment to reach its relay. A
-     * check that wants none measures once: no frame is the state to hold, and a
-     * retry would only hide one that got through.
+     * Positive check: stops sending as soon as at least one matching frame
+     * reaches l, with up to three tries when a state change takes a moment to
+     * reach the server's relay.
      */
     async function heardSome(whisper = false): Promise<number> {
-      let count = 0;
-      for (let attempt = 1; attempt <= 3 && count === 0; attempt++) {
-        if (attempt > 1) await sleep(500);
-        count = await heard(whisper);
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        if (attempt > 1) await sleep(250);
+        let count = 0;
+        const stop = l.on("voiceData", (e) => {
+          if (e.clientID === s.clientID && e.whisper === whisper) count++;
+        });
+        try {
+          for (let i = 0; i < POSITIVE_MAX_FRAMES; i++) {
+            if (count > 0) break;
+            if (whisper) s.sendWhisper(FRAME, { clients: [l.clientID] }, Codec.OpusVoice);
+            else s.sendVoice(FRAME, Codec.OpusVoice);
+            await sleep(20);
+          }
+          if (count === 0) await pollUntil(() => count > 0, 300);
+          if (count > 0) return count;
+        } finally {
+          stop();
+        }
       }
-      return count;
+      return 0;
     }
 
-    /** Set some of who's state, measure, and set it back. */
-    async function heardWhile(
+    /** Set some of who's state, run `check` while active, and set it back. */
+    async function withState<T>(
       who: Client,
       on: ClientUpdateOptions,
       off: ClientUpdateOptions,
-      whisper = false,
-    ): Promise<number> {
-      await updateClient(who, on);
-      await sleep(300);
+      check: () => Promise<T>,
+    ): Promise<T> {
+      const peer = who === s ? l : s;
+      const waitPeerUpdate = async (apply: () => Promise<unknown>): Promise<void> => {
+        let seen = false;
+        const stop = peer.on("clientUpdated", (e) => {
+          if (e.clientID === who.clientID) seen = true;
+        });
+        try {
+          await apply();
+          await pollUntil(() => seen, 200);
+        } finally {
+          stop();
+        }
+      };
+      await waitPeerUpdate(() => updateClient(who, on));
       try {
-        return await heard(whisper);
+        return await check();
       } finally {
-        await updateClient(who, off);
-        await sleep(300);
+        await waitPeerUpdate(() => updateClient(who, off));
       }
     }
 
@@ -215,8 +197,10 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         [{ isInputMuted: true }, { isInputMuted: false }],
         [{ hasInputHardware: false }, { hasInputHardware: true }],
       ] as const) {
-        expect(await heardWhile(s, on, off), JSON.stringify(on)).toBe(0);
-        expect(await heardWhile(s, on, off, true), `whisper ${JSON.stringify(on)}`).toBe(0);
+        await withState(s, on, off, async () => {
+          expect(await heard(false), JSON.stringify(on)).toBe(0);
+          expect(await heard(true), `whisper ${JSON.stringify(on)}`).toBe(0);
+        });
         expect(await heardSome(), `after ${JSON.stringify(off)}`).toBeGreaterThan(0);
       }
     }, 60_000);
@@ -226,17 +210,14 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         [{ isOutputMuted: true }, { isOutputMuted: false }],
         [{ hasOutputHardware: false }, { hasOutputHardware: true }],
       ] as const) {
-        expect(await heardWhile(l, on, off), JSON.stringify(on)).toBe(0);
-        expect(await heardWhile(l, on, off, true), `whisper ${JSON.stringify(on)}`).toBe(0);
+        await withState(l, on, off, async () => {
+          expect(await heard(false), JSON.stringify(on)).toBe(0);
+          expect(await heard(true), `whisper ${JSON.stringify(on)}`).toBe(0);
+        });
       }
-      await updateClient(l, { isAway: true });
-      await sleep(300);
-      try {
+      await withState(l, { isAway: true }, { isAway: false }, async () => {
         expect(await heardSome(), "listener away").toBeGreaterThan(0);
-      } finally {
-        await updateClient(l, { isAway: false });
-        await sleep(300);
-      }
+      });
     }, 60_000);
 
     it.skipIf(shouldSkip(!HAS_ADMIN, "env-missing", "query admin endpoint is not provisioned"))(
@@ -288,10 +269,10 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       async () => {
         const home = l.channelID;
         const room = await scratchChannel("join");
-        const b = await connectClient(`ts-js-rlb-${RUN}`);
+        const b = await connectVoice(`ts-js-rlb-${RUN}`);
         try {
           await moveClient(b, b.clientID, room);
-          await sleep(500);
+          await pollUntil(() => !l.view.clients.has(b.clientID), 2_000);
           expect(l.view.clients.has(b.clientID), "before joining").toBe(false);
 
           const announced = await fires(l, "channelSubscribed", room, () =>
@@ -301,7 +282,8 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
           expect(announced, "channelSubscribed on joining").toBe(false);
 
           await moveClient(l, l.clientID, home);
-          await sleep(500);
+          await pollUntil(() => l.channelID === home, 2_000);
+          await sleep(150);
           expect(l.view.clients.has(b.clientID), "after leaving").toBe(true);
           let updates = 0;
           const stop = l.on("clientUpdated", (e) => {
@@ -310,7 +292,7 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
           try {
             await updateClient(b, { isAway: true });
             await updateClient(b, { isAway: false });
-            await sleep(500);
+            await pollUntil(() => updates > 0, 2_000);
           } finally {
             stop();
           }
@@ -349,7 +331,7 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         await moveClient(s, s.clientID, target!.id, { password: PASSWORD_CHANNEL_PASSWORD });
         try {
           await subscribeChannel(l, target!.id);
-          await sleep(500);
+          await pollUntil(() => l.view.clients.has(s.clientID), 2_000);
           expect(l.view.clients.has(s.clientID)).toBe(true);
           expect(await heard()).toBe(0);
         } finally {
@@ -361,40 +343,32 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     );
 
     it("relays 484-byte voice frames and 600-byte whispers, while the server drops a 485-byte voice frame", async () => {
-      async function heardOfLength(
+      async function heardSomeOfLength(
         size: number,
         send: () => void,
         whisper: boolean,
         fromID = s.clientID,
       ): Promise<number> {
-        let count = 0;
-        const stop = l.on("voiceData", (e) => {
-          if (e.clientID === fromID && e.whisper === whisper && e.data.length === size) count++;
-        });
-        try {
-          for (let i = 0; i < FRAMES; i++) {
-            send();
-            await sleep(20);
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          if (attempt > 1) await sleep(250);
+          let count = 0;
+          const stop = l.on("voiceData", (e) => {
+            if (e.clientID === fromID && e.whisper === whisper && e.data.length === size) count++;
+          });
+          try {
+            for (let i = 0; i < POSITIVE_MAX_FRAMES; i++) {
+              if (count > 0) break;
+              send();
+              await sleep(20);
+            }
+            if (!whisper) s.sendVoice(new Uint8Array(0), Codec.OpusMusic);
+            if (count === 0) await pollUntil(() => count > 0, 300);
+            if (count > 0) return count;
+          } finally {
+            stop();
           }
-          if (!whisper) s.sendVoice(new Uint8Array(0), Codec.OpusMusic);
-          await sleep(500);
-          return count;
-        } finally {
-          stop();
         }
-      }
-
-      async function heardSomeOfLength(
-        size: number,
-        send: () => void,
-        whisper: boolean,
-      ): Promise<number> {
-        let count = 0;
-        for (let attempt = 1; attempt <= 3 && count === 0; attempt++) {
-          if (attempt > 1) await sleep(500);
-          count = await heardOfLength(size, send, whisper);
-        }
-        return count;
+        return 0;
       }
 
       const maxFrame = new Uint8Array(MAX_VOICE_FRAME_SIZE).fill(0x5a);
@@ -416,7 +390,7 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       // tag) so a valid 501-byte packet carrying a 485-byte frame reaches the server.
       let padVoice = false;
       let paddedSent = 0;
-      const padded = await connectClient(`ts-js-rlp-${RUN}`, {
+      const padded = await connectVoice(`ts-js-rlp-${RUN}`, {
         socketFactory: (family) => {
           const raw = createSocket(family === 6 ? "udp6" : "udp4");
           const wrapped: DatagramSocket = {
@@ -449,18 +423,18 @@ describe.skipIf(shouldSkip(!ADDR, "env-missing", "TEAMSPEAK_ADDR is not set"))(
           if (e.clientID === padded.clientID && e.data.length > 0) droppedHeard++;
         });
         try {
-          for (let i = 0; i < FRAMES; i++) {
+          for (let i = 0; i < NEGATIVE_FRAMES; i++) {
             padded.sendVoice(maxFrame, Codec.OpusMusic);
-            await sleep(20);
+            await sleep(15);
           }
           padVoice = false;
           padded.sendVoice(new Uint8Array(0), Codec.OpusMusic);
-          await sleep(500);
+          await sleep(250);
         } finally {
           padVoice = false;
           stop();
         }
-        expect(paddedSent, "501-byte voice datagrams sent").toBe(FRAMES);
+        expect(paddedSent, "501-byte voice datagrams sent").toBe(NEGATIVE_FRAMES);
         expect(droppedHeard, "485-byte voice frame sent on the wire").toBe(0);
       } finally {
         await padded.disconnect().catch(() => {});

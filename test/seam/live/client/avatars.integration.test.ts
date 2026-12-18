@@ -9,13 +9,9 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  addPrivilegeKey,
   createChannel,
   deleteChannel,
-  deletePrivilegeKey,
   getChannelInfo,
-  listServerGroups,
-  GroupType,
   asChannelID,
   asIconID,
   avatarFileName,
@@ -31,104 +27,38 @@ import {
   uploadAvatar,
   uploadIcon,
 } from "@honeybbq/teamspeak/file/classic";
-import { QueryClient, tcpQuery, webQuery } from "@honeybbq/teamspeak/query";
-import type { QueryClientOptions } from "@honeybbq/teamspeak/query";
-import { Client } from "@honeybbq/teamspeak/client";
-import { generateIdentitySync } from "@honeybbq/teamspeak/client";
-import type { EventMap } from "@honeybbq/teamspeak/client";
+import type { QueryClient } from "@honeybbq/teamspeak/query";
+import type { Client } from "@honeybbq/teamspeak/client";
+import {
+  HAS_ADMIN_QUERY,
+  NO_VOICE,
+  connectVoice,
+  nextEvent,
+  openAdminQuery,
+} from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const KIND = process.env["TEAMSPEAK_QUERY_KIND"];
-const HAS_ADMIN = KIND === "tcp" || KIND === "web";
 const RUN = Date.now().toString(36).slice(-5);
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-function adminOptions(): QueryClientOptions {
-  if (KIND === "web") {
-    return {
-      transport: webQuery({
-        url: process.env["TEAMSPEAK_QUERY_URL"] ?? "",
-        apiKey: process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "",
-      }),
-      server: { id: 1 },
-    };
-  }
-  return {
-    transport: tcpQuery({
-      host: process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1",
-      port: Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011"),
-      login: {
-        name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
-        password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
-      },
-    }),
-    server: { id: 1 },
-    nickname: `ts-js-av-admin-${RUN}`,
-  };
-}
-
-async function connect(nickname: string, privilegeKey = ""): Promise<Client> {
-  const client = new Client(generateIdentitySync(8), ADDR!, nickname, {
-    serverPassword: process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "",
-    defaultChannel: process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "",
-    privilegeKey,
-  });
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await client.connect({ signal: AbortSignal.timeout(10_000) });
-      break;
-    } catch (error) {
-      if (attempt === 3) throw error;
-      await sleep(2_000);
-    }
-  }
-  await sleep(2_200);
-  return client;
-}
-
-function nextEvent<K extends keyof EventMap>(
-  client: Client,
-  name: K,
-  match: (payload: EventMap[K]) => boolean,
-): Promise<EventMap[K]> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      off();
-      reject(new Error(`no ${name} event arrived`));
-    }, 8_000);
-    const off = (client.on as (n: K, l: (p: EventMap[K]) => void) => () => void)(name, (p) => {
-      if (!match(p)) return;
-      clearTimeout(timer);
-      off();
-      resolve(p);
-    });
-  });
-}
 
 describe.skipIf(
-  shouldSkip(!ADDR || !HAS_ADMIN, "env-missing", "TEAMSPEAK_ADDR or admin query is not set"),
+  shouldSkip(
+    NO_VOICE || !HAS_ADMIN_QUERY,
+    "env-missing",
+    "TEAMSPEAK_ADDR or admin query is not set",
+  ),
 )("Avatars and icons — live", () => {
   let admin: QueryClient;
   let owner: Client; // a Server Admin, so it may manage icons
   let bystander: Client;
-  let token: string | undefined;
 
   beforeAll(async () => {
-    admin = new QueryClient(adminOptions());
-    await admin.connect({ signal: AbortSignal.timeout(15_000) });
-    const group = (await listServerGroups(admin)).find(
-      (g) => g.type === GroupType.Regular && /server admin/i.test(g.name),
-    )!;
-    token = await addPrivilegeKey(admin, { serverGroupID: group.id, description: `av-${RUN}` });
-    owner = await connect(`ts-js-ava-${RUN}`, token);
-    token = undefined;
-    bystander = await connect(`ts-js-avb-${RUN}`);
+    admin = await openAdminQuery(`ts-js-av-admin-${RUN}`);
+    owner = await connectVoice(`ts-js-ava-${RUN}`, { admin, groupName: /server admin/i });
+    bystander = await connectVoice(`ts-js-avb-${RUN}`);
   }, 60_000);
 
   afterAll(async () => {
     await removeAvatar(owner).catch(() => {});
-    if (token !== undefined) await deletePrivilegeKey(admin, token).catch(() => {});
     await owner?.disconnect().catch(() => {});
     await bystander?.disconnect().catch(() => {});
     await admin?.disconnect().catch(() => {});
@@ -199,7 +129,7 @@ describe.skipIf(
       expect((await edited).changes.iconID).toBe(id);
       expect(bystander.view.channel(cid)?.iconID).toBe(id);
       expect((await getChannelInfo(admin, cid)).iconID).toBe(id);
-      late = await connect(`ts-js-avl-${RUN}`);
+      late = await connectVoice(`ts-js-avl-${RUN}`);
       expect(late.view.channel(cid)?.iconID).toBe(id);
     } finally {
       await late?.disconnect().catch(() => {});

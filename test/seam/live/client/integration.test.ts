@@ -17,6 +17,7 @@ import {
   generateIdentitySync,
   type ClientTrace,
   type DatagramSocket,
+  type EventMap,
   type SocketFactory,
 } from "@honeybbq/teamspeak/client";
 import { shouldSkip, strictSkip } from "../../strict-skip.js";
@@ -88,19 +89,24 @@ import {
   GroupType,
 } from "@honeybbq/teamspeak";
 import type { ClientID, ServerGroupID } from "@honeybbq/teamspeak";
-import { QueryClient, tcpQuery, webQuery } from "@honeybbq/teamspeak/query";
-import type { QueryClientOptions } from "@honeybbq/teamspeak/query";
-import type { EventMap } from "@honeybbq/teamspeak/client";
+import { QueryClient } from "@honeybbq/teamspeak/query";
 import { Windows_3_6_3_1701166057 } from "@honeybbq/teamspeak/versions";
+import {
+  DEFAULT_CHANNEL,
+  DEFAULT_CHANNEL_PASSWORD,
+  HAS_ADMIN_QUERY as HAS_ADMIN,
+  NO_VOICE as SKIP,
+  PASSWORD_CHANNEL,
+  PASSWORD_CHANNEL_PASSWORD,
+  QUERY_KIND,
+  SERVER_HAS_PASSWORD,
+  SERVER_PASSWORD,
+  VOICE_ADDR as ADDR,
+  adminQueryOptions,
+  nextEvent,
+  openAdminQuery,
+} from "../../helpers/live.js";
 
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
-const DEFAULT_CHANNEL_PASSWORD = process.env["TEAMSPEAK_DEFAULT_CHANNEL_PASSWORD"] ?? "";
-const PASSWORD_CHANNEL = process.env["TEAMSPEAK_PASSWORD_CHANNEL"] ?? "";
-const PASSWORD_CHANNEL_PASSWORD = process.env["TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD"] ?? "";
-const SERVER_HAS_PASSWORD = process.env["TEAMSPEAK_SERVER_HAS_PASSWORD"] === "1";
-const SKIP = !ADDR;
 const USES_CONNECT_AUTH =
   SERVER_PASSWORD !== "" || DEFAULT_CHANNEL !== "" || DEFAULT_CHANNEL_PASSWORD !== "";
 
@@ -153,7 +159,7 @@ beforeAll(async () => {
     };
     return wrapped;
   };
-  const client = new Client(identity, ADDR, "ts-js-integ", {
+  const client = new Client(identity, ADDR!, "ts-js-integ", {
     serverPassword: SERVER_PASSWORD,
     defaultChannel: DEFAULT_CHANNEL,
     defaultChannelPassword: DEFAULT_CHANNEL_PASSWORD,
@@ -729,103 +735,113 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       20_000,
     );
 
-    it("reconnects after a dropped connection", async () => {
-      // The socket is dropped underneath the client, which is what a network
-      // failure looks like. A bot that cannot recover is not usable unattended.
-      //
-      // Recovery is not immediate: the server still holds the old session and
-      // refuses a reconnect from the same identity with 521 "too many clones
-      // already connected" until it reaps the zombie, so the loop has to keep
-      // trying rather than give up on the first refusal.
-      let socket: Socket | undefined;
-      const recovering = new Client(generateIdentitySync(8), ADDR!, "ts-js-reconnect", {
-        serverPassword: SERVER_PASSWORD,
-        defaultChannel: DEFAULT_CHANNEL,
-        reconnect: { backoff: { initialDelayMs: 500, maxDelayMs: 4_000 } },
-        socketFactory: (family) => {
-          socket = createSocket(family === 6 ? "udp6" : "udp4");
-          return socket;
-        },
-      });
+    // Both tests drop a UDP socket and wait ~20-25s for the server to reap the
+    // zombie session before reconnect succeeds; running them concurrently uses
+    // independent identities and halves their combined wait.
+    describe.concurrent("dropped-socket recovery", () => {
+      it("reconnects after a dropped connection", async () => {
+        // The socket is dropped underneath the client, which is what a network
+        // failure looks like. A bot that cannot recover is not usable unattended.
+        //
+        // Recovery is not immediate: the server still holds the old session and
+        // refuses a reconnect from the same identity with 521 "too many clones
+        // already connected" until it reaps the zombie, so the loop has to keep
+        // trying rather than give up on the first refusal.
+        let socket: Socket | undefined;
+        const recovering = new Client(generateIdentitySync(8), ADDR!, "ts-js-reconnect", {
+          serverPassword: SERVER_PASSWORD,
+          defaultChannel: DEFAULT_CHANNEL,
+          reconnect: { backoff: { initialDelayMs: 500, maxDelayMs: 4_000 } },
+          socketFactory: (family) => {
+            socket = createSocket(family === 6 ? "udp6" : "udp4");
+            return socket;
+          },
+        });
 
-      await connectWithRetries(recovering);
-      const firstID = recovering.clientID;
-      expect(firstID).toBeGreaterThan(0);
-
-      socket!.close();
-
-      const recovered = await new Promise<boolean>((resolve) => {
-        const poll = setInterval(() => {
-          if (recovering.status === ClientStatus.Connected && recovering.clientID !== firstID) {
-            clearInterval(poll);
-            resolve(true);
-          }
-        }, 250);
-        setTimeout(() => {
-          clearInterval(poll);
-          resolve(false);
-        }, 60_000);
-      });
-
-      console.log(`reconnect: ${firstID} -> ${recovering.clientID}`);
-      expect(recovered).toBe(true);
-
-      // A reconnect is a fresh session, so it must be usable, not merely
-      // connected.
-      const channels = await listChannels(recovering);
-      expect(channels.length).toBeGreaterThan(0);
-
-      await recovering.disconnect();
-    }, 110_000);
-
-    it("asks again for the name it requested, not the one the server gave it", async () => {
-      // A second client asking for a name another holds is renamed by the server
-      // ("name" becomes "name1"). When it reconnects it must ask for "name" again
-      // rather than for "name1", which would drift to "name12" while the old
-      // session still holds "name1".
-      const requested = "ts-js-nick-taken";
-      const holder = await connectPeer(requested);
-      let socket: Socket | undefined;
-      const second = new Client(generateIdentitySync(8), ADDR!, requested, {
-        serverPassword: SERVER_PASSWORD,
-        defaultChannel: DEFAULT_CHANNEL,
-        reconnect: { backoff: { initialDelayMs: 500, maxDelayMs: 4_000 } },
-        socketFactory: (family) => {
-          socket = createSocket(family === 6 ? "udp6" : "udp4");
-          return socket;
-        },
-      });
-      try {
-        await connectWithRetries(second);
-        const nameOf = async (client: Client): Promise<string | undefined> =>
-          (await listClients(client)).find((c) => c.id === client.clientID)?.nickname;
-        const first = await nameOf(second);
-        expect(first).not.toBe(requested);
-        expect(first?.startsWith(requested)).toBe(true);
-        const firstID = second.clientID;
+        await connectWithRetries(recovering);
+        const firstID = recovering.clientID;
+        expect(firstID).toBeGreaterThan(0);
 
         socket!.close();
-        await new Promise<void>((resolve, reject) => {
+
+        const recovered = await new Promise<boolean>((resolve) => {
           const poll = setInterval(() => {
-            if (second.status === ClientStatus.Connected && second.clientID !== firstID) {
+            if (recovering.status === ClientStatus.Connected && recovering.clientID !== firstID) {
               clearInterval(poll);
-              resolve();
+              resolve(true);
             }
           }, 250);
           setTimeout(() => {
             clearInterval(poll);
-            reject(new Error("did not reconnect"));
+            resolve(false);
           }, 60_000);
         });
 
-        // Still a suffix of the requested name, and one digit run, not a drift.
-        const again = await nameOf(second);
-        expect(again).toMatch(new RegExp(`^${requested}\\d$`));
-      } finally {
-        await second.disconnect();
-        await holder.disconnect().catch(() => {});
-      }
-    }, 110_000);
+        console.log(`reconnect: ${firstID} -> ${recovering.clientID}`);
+        expect(recovered).toBe(true);
+
+        // A reconnect is a fresh session, so it must be usable, not merely
+        // connected.
+        const channels = await listChannels(recovering);
+        expect(channels.length).toBeGreaterThan(0);
+
+        await recovering.disconnect();
+      }, 110_000);
+
+      it("asks again for the name it requested, not the one the server gave it", async () => {
+        // A second client asking for a name another holds is renamed by the server
+        // ("name" becomes "name1"). When it reconnects it must ask for "name" again
+        // rather than for "name1", which would drift to "name12" while the old
+        // session still holds "name1".
+        const requested = "ts-js-nick-taken";
+        const holder = new Client(generateIdentitySync(8), ADDR!, requested, {
+          serverPassword: SERVER_PASSWORD,
+          defaultChannel: DEFAULT_CHANNEL,
+          defaultChannelPassword: DEFAULT_CHANNEL_PASSWORD,
+        });
+        await connectWithRetries(holder);
+        let socket: Socket | undefined;
+        const second = new Client(generateIdentitySync(8), ADDR!, requested, {
+          serverPassword: SERVER_PASSWORD,
+          defaultChannel: DEFAULT_CHANNEL,
+          reconnect: { backoff: { initialDelayMs: 500, maxDelayMs: 4_000 } },
+          socketFactory: (family) => {
+            socket = createSocket(family === 6 ? "udp6" : "udp4");
+            return socket;
+          },
+        });
+        try {
+          await connectWithRetries(second);
+          const nameOf = async (client: Client): Promise<string | undefined> =>
+            (await listClients(client)).find((c) => c.id === client.clientID)?.nickname;
+          const first = await nameOf(second);
+          expect(first).not.toBe(requested);
+          expect(first?.startsWith(requested)).toBe(true);
+          const firstID = second.clientID;
+
+          socket!.close();
+          await new Promise<void>((resolve, reject) => {
+            const poll = setInterval(() => {
+              if (second.status === ClientStatus.Connected && second.clientID !== firstID) {
+                clearInterval(poll);
+                resolve();
+              }
+            }, 250);
+            setTimeout(() => {
+              clearInterval(poll);
+              reject(new Error("did not reconnect"));
+            }, 60_000);
+          });
+
+          // Still a suffix of the requested name, and one digit run, not a drift.
+          const again = await nameOf(second);
+          expect(again).toMatch(new RegExp(`^${requested}\\d$`));
+        } finally {
+          await second.disconnect();
+          await holder.disconnect().catch(() => {});
+        }
+      }, 110_000);
+    });
 
     it("does not reconnect after an explicit disconnect", async () => {
       // A deliberate disconnect means the caller is done. Retrying would keep a
@@ -1008,57 +1024,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
 // which a voice client of the default group is not, so a query connection acts;
 // without a query endpoint those cases skip.
 
-const QUERY_KIND = process.env["TEAMSPEAK_QUERY_KIND"];
-const HAS_ADMIN = QUERY_KIND === "tcp" || QUERY_KIND === "web";
 const EVENT_MS = 8_000;
-
-/** The query connection that acts as the administrator, from the fixture's environment. */
-function adminOptions(): QueryClientOptions {
-  if (QUERY_KIND === "web") {
-    return {
-      transport: webQuery({
-        url: process.env["TEAMSPEAK_QUERY_URL"] ?? "",
-        apiKey: process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "",
-      }),
-      server: { id: 1 },
-    };
-  }
-  return {
-    transport: tcpQuery({
-      host: process.env["TEAMSPEAK_QUERY_HOST"] ?? "127.0.0.1",
-      port: Number(process.env["TEAMSPEAK_QUERY_PORT"] ?? "10011"),
-      login: {
-        name: process.env["TEAMSPEAK_QUERY_LOGIN_NAME"] ?? "",
-        password: process.env["TEAMSPEAK_QUERY_LOGIN_PASSWORD"] ?? "",
-      },
-    }),
-    server: { id: 1 },
-    nickname: "ts-js-live-admin",
-  };
-}
-
-/** Resolve with the first event of `name` that `match` accepts; reject when none arrives. */
-function nextEvent<K extends keyof EventMap>(
-  client: Client,
-  name: K,
-  match: (payload: EventMap[K]) => boolean,
-): Promise<EventMap[K]> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      off();
-      reject(new Error(`no ${name} event arrived`));
-    }, EVENT_MS);
-    const off = (client.on as (n: K, l: (p: EventMap[K]) => void) => () => void)(
-      name,
-      (payload) => {
-        if (!match(payload)) return;
-        clearTimeout(timer);
-        off();
-        resolve(payload);
-      },
-    );
-  });
-}
 
 describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
   "Integration — events about other clients",
@@ -1077,8 +1043,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         await new Promise((r) => setTimeout(r, 100));
       }
       if (HAS_ADMIN) {
-        admin = new QueryClient(adminOptions());
-        await admin.connect({ signal: AbortSignal.timeout(15_000) });
+        admin = await openAdminQuery("ts-js-live-admin");
       }
     }, 60_000);
 
@@ -1298,15 +1263,13 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         await new Promise((r) => setTimeout(r, 100));
       }
       if (HAS_ADMIN) {
-        admin = new QueryClient(adminOptions());
-        await admin.connect({ signal: AbortSignal.timeout(15_000) });
+        admin = await openAdminQuery("ts-js-live-admin");
         const channels = await listChannels(admin);
         alphaID = channels.find((c) => c.name === DEFAULT_CHANNEL)?.id ?? channels[0]!.id;
       }
       if (QUERY_KIND === "tcp") {
         rawObserver = new QueryClient({
-          ...adminOptions(),
-          nickname: "ts-js-live-observer",
+          ...adminQueryOptions("ts-js-live-observer"),
           events: { categories: ["server", "channel"] },
         });
         await rawObserver.connect({ signal: AbortSignal.timeout(15_000) });

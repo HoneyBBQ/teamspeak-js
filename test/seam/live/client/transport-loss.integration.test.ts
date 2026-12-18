@@ -15,10 +15,8 @@ import {
   type DatagramSocket,
   type SocketFactory,
 } from "@honeybbq/teamspeak/client";
+import { SERVER_PASSWORD, VOICE_ADDR as ADDR } from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
-
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
 
 /** Byte offsets in a client datagram: 8-byte MAC, 2-byte packet id, 2-byte client id, 1-byte type. */
 const PACKET_ID_OFFSET = 8;

@@ -26,15 +26,14 @@ import {
   whoAmI,
   asChannelID,
 } from "@honeybbq/teamspeak";
-import { QueryClient } from "@honeybbq/teamspeak/query";
+import { QueryClient, webQuery } from "@honeybbq/teamspeak/query";
 import { fetchTrusting } from "../../helpers/trusting-fetch.js";
-import { webQuery } from "@honeybbq/teamspeak/query";
+import { CONNECT_TIMEOUT_MS, QUERY_API_KEY } from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
 const URL_ = process.env["TEAMSPEAK_QUERY_HTTPS_URL"] ?? "";
 const CA_FILE = process.env["TEAMSPEAK_QUERY_HTTPS_CA"] ?? "";
-const API_KEY =
-  process.env["TEAMSPEAK_QUERY_HTTPS_API_KEY"] ?? process.env["TEAMSPEAK_QUERY_API_KEY"] ?? "";
+const API_KEY = process.env["TEAMSPEAK_QUERY_HTTPS_API_KEY"] ?? QUERY_API_KEY;
 const SKIP = URL_ === "" || CA_FILE === "" || API_KEY === "";
 
 /** A client that trusts the run's CA through a `fetch`, the public way to trust a private CA. */
@@ -50,7 +49,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_QUERY_HTTPS_URL or CA
   () => {
     it("connects, reads the version and the identity, and lists", async () => {
       const client = trusting();
-      await client.connect({ signal: AbortSignal.timeout(15_000) });
+      await client.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
       try {
         expect(client.serverFamily).not.toBe("unknown");
         expect((await getVersion(client)).version).toBe(client.serverVersion);
@@ -64,7 +63,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_QUERY_HTTPS_URL or CA
 
     it("maps a refusal from the server to its code", async () => {
       const client = trusting();
-      await client.connect({ signal: AbortSignal.timeout(15_000) });
+      await client.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
       try {
         await expect(getChannelInfo(client, asChannelID(999_999n))).rejects.toMatchObject({
           code: ErrorCode.ChannelInvalidID,
@@ -76,10 +75,12 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_QUERY_HTTPS_URL or CA
 
     it("maps a wrong api key to the server's code", async () => {
       const client = trusting("not-an-api-key");
-      const failure = await client.connect({ signal: AbortSignal.timeout(15_000) }).then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+      const failure = await client
+        .connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) })
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
       expect(failure).toBeInstanceOf(ServerError);
       expect((failure as ServerError).code).toBe(ErrorCode.APIKeyInvalid);
     }, 30_000);
@@ -92,10 +93,12 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_QUERY_HTTPS_URL or CA
         transport: webQuery({ url: URL_, apiKey: API_KEY }),
         server: { id: 1 },
       });
-      const failure = await client.connect({ signal: AbortSignal.timeout(15_000) }).then(
-        () => undefined,
-        (error: unknown) => error as Error,
-      );
+      const failure = await client
+        .connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) })
+        .then(
+          () => undefined,
+          (error: unknown) => error as Error,
+        );
       expect(failure).toBeInstanceOf(Error);
       const text = `${failure?.message} ${(failure?.cause as Error | undefined)?.message ?? ""}`;
       expect(text).toMatch(/certificate|issuer/i);
@@ -107,7 +110,9 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_QUERY_HTTPS_URL or CA
         transport: webQuery({ url: URL_, apiKey: API_KEY, fetch: fetchTrusting(other) }),
         server: { id: 1 },
       });
-      await expect(client.connect({ signal: AbortSignal.timeout(15_000) })).rejects.toThrow();
+      await expect(
+        client.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) }),
+      ).rejects.toThrow();
     }, 30_000);
   },
 );

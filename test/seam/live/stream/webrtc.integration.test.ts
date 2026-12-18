@@ -17,20 +17,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MediaStreamTrack, RTCPeerConnection, RtpHeader, RtpPacket } from "werift";
 import type { RTCIceCandidate } from "werift";
 import type { LineMiddleware } from "@honeybbq/teamspeak";
-import { Client, generateIdentitySync } from "@honeybbq/teamspeak/client";
+import type { Client } from "@honeybbq/teamspeak/client";
 import { Streams } from "@honeybbq/teamspeak/stream";
 import type { IceCandidate, StreamInfo, ViewerPeer } from "@honeybbq/teamspeak/stream";
+import { NO_VOICE as SKIP, connectVoice, eventually } from "../../helpers/live.js";
 import { shouldSkip, strictSkip } from "../../strict-skip.js";
 
 const MAX_COMMAND_LINE_BYTES = 9_150;
-
-const ADDR = process.env["TEAMSPEAK_ADDR"];
-const SERVER_PASSWORD = process.env["TEAMSPEAK_SERVER_PASSWORD"] ?? "";
-const DEFAULT_CHANNEL = process.env["TEAMSPEAK_DEFAULT_CHANNEL"] ?? "";
-const SKIP = !ADDR;
 const WAIT_MS = 15_000;
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 const sizes: Array<{ command: string; json: string; bytes: number }> = [];
 const measureStreamLines: LineMiddleware = (next) => (line, options) => {
@@ -41,34 +35,11 @@ const measureStreamLines: LineMiddleware = (next) => (line, options) => {
   return next(line, options);
 };
 
-async function connectClient(nickname: string): Promise<Client> {
-  const client = new Client(generateIdentitySync(8), ADDR!, nickname, {
-    serverPassword: SERVER_PASSWORD,
-    defaultChannel: DEFAULT_CHANNEL,
-    lineMiddleware: [measureStreamLines],
-  });
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await client.connect({ signal: AbortSignal.timeout(10_000) });
-      break;
-    } catch (error) {
-      if (attempt === 3) throw error;
-      await sleep(2_000);
-    }
-  }
-  await client.view.whenReady({ signal: AbortSignal.timeout(10_000) });
-  await sleep(300);
-  return client;
-}
+const connectClient = (nickname: string): Promise<Client> =>
+  connectVoice(nickname, { lineMiddleware: [measureStreamLines] });
 
-/** Resolve when `done()` is true, polling; reject with `what` after `ms`. */
-async function until(what: string, done: () => boolean, ms = WAIT_MS): Promise<void> {
-  const end = Date.now() + ms;
-  while (!done()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await sleep(50);
-  }
-}
+const until = (what: string, done: () => boolean, ms = WAIT_MS): Promise<void> =>
+  eventually(what, done, ms, 50);
 
 const toInit = (c: RTCIceCandidate): IceCandidate => ({
   candidate: c.candidate,
