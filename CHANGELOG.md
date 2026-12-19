@@ -4,6 +4,12 @@ Until 1.0.0-beta.4 this package was published as `@honeybbq/teamspeak-core`, and
 `@honeybbq/teamspeak-client` was a second package. The sections below, down to
 the last version heading, are the core's history; the client's is at the bottom.
 
+## 1.0.0-beta.34
+
+### Patch Changes
+
+- [#242](https://github.com/HoneyBBQ/teamspeak-js/pull/242) [`e402061`](https://github.com/HoneyBBQ/teamspeak-js/commit/e402061d998fb97a1af845291cbd5815b900821d) - Disable Nagle's algorithm (`TCP_NODELAY`) on the default Node.js SSH ServerQuery connection (`sshQuery` / `connectSsh`), matching `tcpQuery` and avoiding Linux's 40 ms delayed-ACK stall during the SSH handshake and each command round trip.
+
 ## 1.0.0-beta.33
 
 ### Major Changes
