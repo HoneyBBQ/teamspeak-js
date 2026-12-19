@@ -11,9 +11,8 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+# Concurrency is handled by ci.yml (scoped to caller workflow + ref);
+# declaring the same group here deadlocks GitHub reusable workflows.
 
 jobs:
   ci:
