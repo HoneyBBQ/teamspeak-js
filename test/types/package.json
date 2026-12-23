@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@noble/curves": "2.5.0"
+    "@noble/curves": "2.5.1"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
