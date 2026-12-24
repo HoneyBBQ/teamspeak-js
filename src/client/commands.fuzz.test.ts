@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { responseSpec } from "../core/internal.js";
 import { CommandTracker } from "./commands.js";
 import type { CommandResult } from "./commands.js";
@@ -195,14 +195,14 @@ async function run(sequence: Op[], modelled: boolean): Promise<void> {
 describe("the command tracker", () => {
   it("answers each command with the rows its own answer holds, in any order of events", async () => {
     await fc.assert(
-      fc.asyncProperty(sequences(PLAIN), (sequence) => run(sequence, true)),
+      fc.property(sequences(PLAIN), (sequence) => run(sequence, true)),
       { numRuns: 500 },
     );
   });
 
   it("takes answers after the error without throwing or answering twice", async () => {
     await fc.assert(
-      fc.asyncProperty(sequences([...PLAIN, ...CORRELATED]), (sequence) => run(sequence, false)),
+      fc.property(sequences([...PLAIN, ...CORRELATED]), (sequence) => run(sequence, false)),
       { numRuns: 500 },
     );
   });

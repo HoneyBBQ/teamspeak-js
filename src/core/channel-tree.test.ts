@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { ChannelTree } from "./channel-tree.js";
 import { asChannelID, asClientID, asUID, type ChannelID } from "./command/ids.js";
 import { handleNotification } from "./notifications.js";
@@ -526,8 +526,8 @@ describe("ChannelTree fuzz", () => {
     fc.record({ kind: fc.constant("deleted" as const), c: channelNumber }),
   );
 
-  it("never throws and never leaves a channel without its parent", () => {
-    fc.assert(
+  it("never throws and never leaves a channel without its parent", async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.tuple(channelNumber, channelNumber, channelNumber), { maxLength: 12 }),
         fc.array(event, { maxLength: 40 }),

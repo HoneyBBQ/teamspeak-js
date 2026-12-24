@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { handleNotification } from "./notifications.js";
 import type { ClientEnterEvent } from "@honeybbq/teamspeak";
 
@@ -128,8 +128,8 @@ function listOf(
 }
 
 describe("notifications from the server", () => {
-  it("are read without throwing, whatever their fields", () => {
-    fc.assert(
+  it("are read without throwing, whatever their fields", async () => {
+    await fc.assert(
       fc.property(notification, known, fc.integer({ min: 0, max: 20 }), (cmd, entries, self) => {
         const clients = listOf(entries);
         const before = new Set(clients.keys());
@@ -162,8 +162,8 @@ describe("notifications from the server", () => {
     );
   });
 
-  it("move a known client to the channel they name, and only that client", () => {
-    fc.assert(
+  it("move a known client to the channel they name, and only that client", async () => {
+    await fc.assert(
       fc.property(
         known,
         fc.integer({ min: 1, max: 20 }),
@@ -187,8 +187,8 @@ describe("notifications from the server", () => {
     );
   });
 
-  it("give a text message the groups of the client it came from", () => {
-    fc.assert(
+  it("give a text message the groups of the client it came from", async () => {
+    await fc.assert(
       fc.property(
         known,
         fc.integer({ min: 0, max: 20 }),

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { createServer } from "node:net";
 import type { AddressInfo, Server } from "node:net";
 import { MAX_DISCOVERY_RESPONSE, lookupTSDNS } from "./resolver.js";
@@ -42,7 +42,7 @@ function expected(answer: Uint8Array): string[] {
 describe("a TSDNS answer", () => {
   it("reads as its first line's targets, or as nothing, in whatever chunks it arrives", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.oneof(
           fc.stringMatching(/^[a-z0-9.:-]{0,40}$/),
           fc.constantFrom("404", "errors", "  ", "a b", "\r"),

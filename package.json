@@ -181,7 +181,7 @@
     "@types/node": "^26.6.10",
     "@types/ssh2": "^1.15.6",
     "@vitest/coverage-v8": "5.1.2",
-    "fast-check": "^4.11.0",
+    "fast-check": "^5.0.1",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.95.0",
     "oxlint-tsgolint": "^7.0.2008",

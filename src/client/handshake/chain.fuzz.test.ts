@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { MAX_LICENSE_BLOCKS, parseLicenses } from "./license.js";
 
@@ -66,8 +66,8 @@ const damaged = fc
   });
 
 describe("a license chain from the server", () => {
-  it("reads to a bounded chain or an Error, and derives a key or an Error", () => {
-    fc.assert(
+  it("reads to a bounded chain or an Error, and derives a key or an Error", async () => {
+    await fc.assert(
       fc.property(fc.oneof(chain, damaged, fc.uint8Array({ maxLength: 200 })), (data) => {
         let parsed;
         try {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { randomBytes } from "node:crypto";
 import { Client, clientInternals } from "./client.js";
 import { generateIdentitySync } from "./crypto/identity.js";
@@ -686,7 +686,7 @@ describe("the view under random notifications", () => {
     await connecting;
     await client.view.whenReady();
     const view = client.view;
-    const runs: Array<Array<[string, Array<[string, string]>]>> = fc.sample(
+    const runs: Array<Array<[string, Array<[string, string]>]>> = await fc.sample(
       fc.array(notification, { minLength: 1, maxLength: 30 }),
       { numRuns: 60, seed: 11 },
     );
@@ -1267,7 +1267,7 @@ describe("the view of random group and server notifications", () => {
       id: fc.oneof(fc.integer({ min: 0, max: 20 }).map(String), fc.constantFrom("", "x", "-1")),
       name: fc.constantFrom("a", "b", "c", ""),
     });
-    const lines: Array<Array<{ id: string; name: string }>> = fc.sample(
+    const lines: Array<Array<{ id: string; name: string }>> = await fc.sample(
       fc.array(row, { maxLength: 8 }),
       { numRuns: 80, seed: 5 },
     );

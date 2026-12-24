@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { parseServerCapabilities } from "./capabilities.js";
 
 // `initserver` is the server describing itself, and the only place the version
@@ -24,8 +24,8 @@ const text = fc.oneof(
 );
 
 describe("what a server says about itself", () => {
-  it("is read without throwing, whatever it says", () => {
-    fc.assert(
+  it("is read without throwing, whatever it says", async () => {
+    await fc.assert(
       fc.property(
         fc.dictionary(
           fc.constantFrom(
@@ -53,8 +53,8 @@ describe("what a server says about itself", () => {
     );
   });
 
-  it("is read from a version string alone", () => {
-    fc.assert(
+  it("is read from a version string alone", async () => {
+    await fc.assert(
       fc.property(text, (version) => {
         const capabilities = parseServerCapabilities(version);
         expect(capabilities.version).toBe(version);
