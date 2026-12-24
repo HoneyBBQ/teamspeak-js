@@ -420,7 +420,10 @@ export function lookupTSDNS(
   const port = parseInt(target.port, 10);
 
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(signal.reason);
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
     const chunks: Buffer[] = [];
     let size = 0;
     let done = false;
