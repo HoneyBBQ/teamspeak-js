@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { GenerationWindow } from "./generation-window.js";
 import {
   buildC2SHeader,
@@ -45,8 +45,8 @@ const steps = fc.array(
 );
 
 describe("the receive window over the 16-bit wrap", () => {
-  it("counts the generation as the number of wraps", () => {
-    fc.assert(
+  it("counts the generation as the number of wraps", async () => {
+    await fc.assert(
       fc.property(steps, (list) => {
         const { window, absolute } = advancedBy(list);
         expect(window.generation).toBe(Math.floor(absolute / MOD));
@@ -55,8 +55,8 @@ describe("the receive window over the 16-bit wrap", () => {
     );
   });
 
-  it("says in the window what is neither old nor ahead of it", () => {
-    fc.assert(
+  it("says in the window what is neither old nor ahead of it", async () => {
+    await fc.assert(
       fc.property(steps, fc.integer({ min: 0, max: MOD - 1 }), (list, id) => {
         const { window } = advancedBy(list);
         expect(window.isInWindow(id)).toBe(!window.isOldPacket(id) && !window.isFuturePacket(id));
@@ -65,8 +65,8 @@ describe("the receive window over the 16-bit wrap", () => {
     );
   });
 
-  it("puts each id in the window at its absolute position, and so in its generation", () => {
-    fc.assert(
+  it("puts each id in the window at its absolute position, and so in its generation", async () => {
+    await fc.assert(
       fc.property(steps, fc.integer({ min: 0, max: WINDOW - 1 }), (list, offset) => {
         const { window, absolute } = advancedBy(list);
         const id = (absolute + offset) % MOD;
@@ -78,11 +78,11 @@ describe("the receive window over the 16-bit wrap", () => {
     );
   });
 
-  it("takes the ids just behind the window as old, away from the wrap", () => {
+  it("takes the ids just behind the window as old, away from the wrap", async () => {
     // A packet whose acknowledgement was lost is sent again after the window
     // has moved past it; an old packet is acknowledged again, anything else
     // outside the window is dropped unanswered, and the server goes on sending it.
-    fc.assert(
+    await fc.assert(
       fc.property(steps, fc.integer({ min: 1, max: WINDOW }), (list, behind) => {
         const { window, absolute } = advancedBy(list);
         fc.pre(absolute % MOD >= behind);
@@ -98,8 +98,8 @@ describe("the receive window over the 16-bit wrap", () => {
   // the 16-bit range: a retransmission of one must still read as old, and
   // belong to the generation before the window's, or it is dropped without the
   // acknowledgement the server is waiting for.
-  it("takes the ids just behind the window as old, across the wrap", () => {
-    fc.assert(
+  it("takes the ids just behind the window as old, across the wrap", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 1, max: WINDOW - 1 }),
         fc.integer({ min: 1, max: WINDOW }),
@@ -119,8 +119,8 @@ describe("the receive window over the 16-bit wrap", () => {
 });
 
 describe("packet headers", () => {
-  it("read back the header written for them", () => {
-    fc.assert(
+  it("read back the header written for them", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 0, max: 0xffff }),
         fc.integer({ min: 0, max: 0xffff }),
@@ -142,8 +142,8 @@ describe("packet headers", () => {
     );
   });
 
-  it("read any three bytes as a server header, and take no other length", () => {
-    fc.assert(
+  it("read any three bytes as a server header, and take no other length", async () => {
+    await fc.assert(
       fc.property(fc.uint8Array({ minLength: 3, maxLength: 40 }), (raw) => {
         const header = parseS2CHeader(raw);
         expect(header.id).toBe((raw[0]! << 8) | raw[1]!);

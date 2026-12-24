@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { parseCommand, isCommandName } from "./command/parser.js";
 import { parseInt10, parseUint16, parseUint64, splitCommandRows } from "./helpers.js";
 
@@ -26,8 +26,8 @@ const batch = fc
   .map(([name, rows]) => ({ name, rows, line: `${name} ${rows.join("|")}` }));
 
 describe("splitting a batched line into rows", () => {
-  it("takes any line without throwing, and makes one row per part at most", () => {
-    fc.assert(
+  it("takes any line without throwing, and makes one row per part at most", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "binary", maxLength: 400 }), (line) => {
         const rows = splitCommandRows(line);
         expect(rows.length).toBeGreaterThanOrEqual(1);
@@ -38,8 +38,8 @@ describe("splitting a batched line into rows", () => {
     );
   });
 
-  it("keeps the name on every row of a named line", () => {
-    fc.assert(
+  it("keeps the name on every row of a named line", async () => {
+    await fc.assert(
       fc.property(batch, ({ name, line }) => {
         for (const r of splitCommandRows(line)) {
           expect(r.startsWith(`${name} `) || r === name).toBe(true);
@@ -50,8 +50,8 @@ describe("splitting a batched line into rows", () => {
     );
   });
 
-  it("gives each row every parameter its own part carried, with that part's value", () => {
-    fc.assert(
+  it("gives each row every parameter its own part carried, with that part's value", async () => {
+    await fc.assert(
       fc.property(batch, ({ name, rows, line }) => {
         const split = splitCommandRows(line);
         const parts = rows.filter((part) => part !== "");
@@ -89,8 +89,8 @@ describe("splitting a batched line into rows", () => {
 });
 
 describe("reading numbers off the wire", () => {
-  it("reads a 16-bit id as an integer from 0 to 65535, and anything else as 0", () => {
-    fc.assert(
+  it("reads a 16-bit id as an integer from 0 to 65535, and anything else as 0", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "binary", maxLength: 40 }), (s) => {
         const n = parseUint16(s);
         expect(Number.isInteger(n)).toBe(true);
@@ -101,8 +101,8 @@ describe("reading numbers off the wire", () => {
     );
   });
 
-  it("reads a signed decimal as an integer, and garbage as 0", () => {
-    fc.assert(
+  it("reads a signed decimal as an integer, and garbage as 0", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "binary", maxLength: 40 }), (s) => {
         expect(Number.isFinite(parseInt10(s))).toBe(true);
       }),
@@ -110,8 +110,8 @@ describe("reading numbers off the wire", () => {
     );
   });
 
-  it("reads a decimal 64-bit id as itself", () => {
-    fc.assert(
+  it("reads a decimal 64-bit id as itself", async () => {
+    await fc.assert(
       fc.property(fc.bigInt({ min: 0n, max: (1n << 64n) - 1n }), (n) => {
         expect(parseUint64(String(n))).toBe(n);
       }),
@@ -134,8 +134,8 @@ describe("reading numbers off the wire", () => {
     }
   });
 
-  it("names a command as a run of ASCII letters, digits and underscores", () => {
-    fc.assert(
+  it("names a command as a run of ASCII letters, digits and underscores", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "binary", maxLength: 20 }), (s) => {
         expect(isCommandName(s)).toBe(/^[A-Za-z0-9_]+$/.test(s) && s.length > 0);
       }),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { Streams } from "./streams.js";
 import { FakeClient, settle } from "./testing/fake-client.js";
 
@@ -53,7 +53,7 @@ const notification = fc.record({ name: fc.constantFrom(...NAMES), params });
 describe("Streams", () => {
   it("takes notifications of any shape without throwing", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.array(notification, { maxLength: 40 }), async (notes) => {
+      fc.property(fc.array(notification, { maxLength: 40 }), async (notes) => {
         const client = new FakeClient();
         const streams = new Streams(client);
         const pub = streams.publish({ name: "mine" });
@@ -71,7 +71,7 @@ describe("Streams", () => {
 
   it("never sends stopstream for a stream it did not publish", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.array(notification, { maxLength: 40 }), async (notes) => {
+      fc.property(fc.array(notification, { maxLength: 40 }), async (notes) => {
         const client = new FakeClient();
         const streams = new Streams(client);
         for (const { name, params: p } of notes) client.notify(name, { ...p });

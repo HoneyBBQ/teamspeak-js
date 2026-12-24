@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { isIP } from "node:net";
 import { joinHostPort, parseConnectAddress, splitHostPort } from "./address.js";
 import { InvalidAddressError } from "./errors.js";
@@ -16,8 +16,8 @@ const ipv6 = fc
 const port = fc.integer({ min: 1, max: 65535 }).map(String);
 
 describe("TeamSpeak addresses", () => {
-  it("are split without throwing, into a host and a port of digits", () => {
-    fc.assert(
+  it("are split without throwing, into a host and a port of digits", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "binary", maxLength: 60 }), (address) => {
         const { host, port: p } = splitHostPort(address);
         expect(typeof host).toBe("string");
@@ -27,8 +27,8 @@ describe("TeamSpeak addresses", () => {
     );
   });
 
-  it("read back a host and port that joinHostPort wrote", () => {
-    fc.assert(
+  it("read back a host and port that joinHostPort wrote", async () => {
+    await fc.assert(
       fc.property(fc.oneof(hostName, ipv6), port, (host, p) => {
         expect(splitHostPort(joinHostPort(host, p))).toEqual({ host, port: p });
       }),
@@ -36,8 +36,8 @@ describe("TeamSpeak addresses", () => {
     );
   });
 
-  it("are accepted as an address to connect to, or refused with an InvalidAddressError", () => {
-    fc.assert(
+  it("are accepted as an address to connect to, or refused with an InvalidAddressError", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "binary", maxLength: 60 }), (address) => {
         try {
           const parsed = parseConnectAddress(address);
@@ -53,8 +53,8 @@ describe("TeamSpeak addresses", () => {
     );
   });
 
-  it("connect to the host and port they name, when they name one", () => {
-    fc.assert(
+  it("connect to the host and port they name, when they name one", async () => {
+    await fc.assert(
       fc.property(fc.oneof(hostName, ipv6), port, (host, p) => {
         const parsed = parseConnectAddress(joinHostPort(host, p));
         expect(parsed).toEqual({ host, port: p, portNumber: Number(p) });
@@ -65,8 +65,8 @@ describe("TeamSpeak addresses", () => {
 });
 
 describe("a port in the address", () => {
-  it("is the default one when there is none", () => {
-    fc.assert(
+  it("is the default one when there is none", async () => {
+    await fc.assert(
       fc.property(hostName, (host) => {
         expect(splitHostPort(host).port).toBe("9987");
       }),

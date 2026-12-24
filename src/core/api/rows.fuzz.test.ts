@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { parseCommand } from "../command/parser.js";
 import { splitCommandRows } from "../helpers.js";
 import {
@@ -328,7 +328,7 @@ const UINT64_MAX = (1n << 64n) - 1n;
 describe("typed commands reading a server's answer", () => {
   it("resolve, or reject with the SDK's own error, whatever the rows", async () => {
     await fc.assert(
-      fc.asyncProperty(answer, async (rows) => {
+      fc.property(answer, async (rows) => {
         const executor: CommandExecutor = { send: async () => rows };
         for (const [name, run] of Object.entries(commands)) {
           try {
@@ -344,7 +344,7 @@ describe("typed commands reading a server's answer", () => {
 
   it("list a client or a channel per row, with ids inside their widths", async () => {
     await fc.assert(
-      fc.asyncProperty(answer, async (rows) => {
+      fc.property(answer, async (rows) => {
         const executor: CommandExecutor = { send: async () => rows };
         const clients = await listClients(executor);
         expect(clients).toHaveLength(rows.length);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ErrorCode } from "./errorcode.js";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { ServerError, floodWaitMs, parseErrorCode, parseServerError } from "./errors.js";
 
 describe("parseServerError", () => {
@@ -190,8 +190,8 @@ describe("reading an error line's numbers", () => {
     expect(failed("00000000236")).toBe(236);
   });
 
-  it("agrees with a strict reading for any text", () => {
-    fc.assert(
+  it("agrees with a strict reading for any text", async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 24 }), (raw) => {
         const strict = /^[0-9]+$/.test(raw) && Number(raw) <= 0xffff_ffff;
         expect(parseErrorCode(raw)).toBe(strict ? Number(raw) : ErrorCode.Undefined);
@@ -200,7 +200,7 @@ describe("reading an error line's numbers", () => {
         );
       }),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 0xffff_ffff }), (id) => {
         expect(parseErrorCode(String(id))).toBe(id);
       }),

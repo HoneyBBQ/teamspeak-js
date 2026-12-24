@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { escape, unescape, buildCommandOrdered } from "./command.js";
 import { parseCommand } from "./parser.js";
 import { splitCommandRows } from "../helpers.js";
@@ -8,13 +8,13 @@ import { splitCommandRows } from "../helpers.js";
 // so the parser and the row splitter must take anything without throwing, and
 // what the encoder writes the parser must read back unchanged.
 describe("the command language", () => {
-  it("unescapes whatever it escaped", () => {
-    fc.assert(fc.property(fc.string({ unit: "binary" }), (s) => unescape(escape(s)) === s));
+  it("unescapes whatever it escaped", async () => {
+    await fc.assert(fc.property(fc.string({ unit: "binary" }), (s) => unescape(escape(s)) === s));
   });
 
-  it("reads back the parameters it encoded", () => {
+  it("reads back the parameters it encoded", async () => {
     const key = fc.stringMatching(/^[a-z_]{1,12}$/);
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.uniqueArray(fc.tuple(key, fc.string({ unit: "binary" })), {
           selector: ([k]) => k,
@@ -39,8 +39,8 @@ describe("the command language", () => {
     expect(parseCommand("cmd a=1")?.params["toString"]).toBeUndefined();
   });
 
-  it("parses and splits any line without throwing", () => {
-    fc.assert(
+  it("parses and splits any line without throwing", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "binary", maxLength: 400 }), (line) => {
         parseCommand(line);
         for (const row of splitCommandRows(line)) parseCommand(row);

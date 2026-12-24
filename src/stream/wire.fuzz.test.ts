@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { asClientID } from "@honeybbq/teamspeak";
 import { StreamPayloadTooLargeError } from "./errors.js";
 import {
@@ -16,8 +16,8 @@ import {
 // arrive as a signalling message and any parameters as a notification.
 
 describe("parseSignal", () => {
-  it("never throws, and hands over what it cannot read with its text", () => {
-    fc.assert(
+  it("never throws, and hands over what it cannot read with its text", async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 400 }), (json) => {
         const parsed = parseSignal(json);
         if (parsed.kind === "raw") expect(parsed.signal.json).toBe(json);
@@ -26,8 +26,8 @@ describe("parseSignal", () => {
     );
   });
 
-  it("never throws on JSON of any shape", () => {
-    fc.assert(
+  it("never throws on JSON of any shape", async () => {
+    await fc.assert(
       fc.property(fc.jsonValue(), (value) => {
         const parsed = parseSignal(JSON.stringify(value));
         expect(["offer", "answer", "candidate", "raw"]).toContain(parsed.kind);
@@ -36,8 +36,8 @@ describe("parseSignal", () => {
     );
   });
 
-  it("returns every candidate it sends, whatever its text", () => {
-    fc.assert(
+  it("returns every candidate it sends, whatever its text", async () => {
+    await fc.assert(
       fc.property(
         fc.string({ maxLength: 300 }),
         fc.option(fc.string({ maxLength: 10 }), { nil: null }),
@@ -71,8 +71,8 @@ describe("streamInfoFrom", () => {
     "return_code",
   );
 
-  it("never throws on parameters of any shape", () => {
-    fc.assert(
+  it("never throws on parameters of any shape", async () => {
+    await fc.assert(
       fc.property(fc.dictionary(key, fc.string({ maxLength: 40 })), (params) => {
         const info = streamInfoFrom(params, undefined);
         if (info !== undefined) {
@@ -90,8 +90,8 @@ describe("streamInfoFrom", () => {
 });
 
 describe("wire numbers", () => {
-  it("accept a type, accessibility, mode and reason only as an unsigned 32-bit number", () => {
-    fc.assert(
+  it("accept a type, accessibility, mode and reason only as an unsigned 32-bit number", async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 24 }), (raw) => {
         const info = streamInfoFrom(
           { id: "a", type: raw, accessibility: raw, mode: raw },
@@ -112,8 +112,8 @@ describe("wire numbers", () => {
     );
   });
 
-  it("accepts a candidate's media section index only as an unsigned 16-bit number", () => {
-    fc.assert(
+  it("accepts a candidate's media section index only as an unsigned 16-bit number", async () => {
+    await fc.assert(
       fc.property(fc.double({ noNaN: true }), (line) => {
         const parsed = parseSignal(
           JSON.stringify({ cmd: "iceCandidate", args: { sdp: "c", mLine: line } }),
@@ -133,8 +133,8 @@ describe("wire numbers", () => {
 
 describe("assertFits", () => {
   // The check is on the escaped line: it throws exactly when the line is over.
-  it("throws exactly for a signalling line over the limit", () => {
-    fc.assert(
+  it("throws exactly for a signalling line over the limit", async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 12_000 }), (json) => {
         const request = signalRequest("id", asClientID(2), json);
         let size: number | undefined;
