@@ -548,8 +548,14 @@ export class QueryClient implements CommandExecutor, AsyncDisposable {
     this.#stopReconnecting?.abort();
     this.#generation++;
 
-    if (this.#stopping !== undefined) return this.#stopping;
-    if (this.#status === ClientStatus.Disconnected) return this.#disconnectedDelivered;
+    if (this.#stopping !== undefined) {
+      await this.#stopping;
+      return;
+    }
+    if (this.#status === ClientStatus.Disconnected) {
+      await this.#disconnectedDelivered;
+      return;
+    }
 
     this.#status = ClientStatus.Disconnected;
     const stopping = this.#teardown();

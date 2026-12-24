@@ -786,10 +786,16 @@ export class Client implements CommandExecutor, AsyncDisposable {
     this.#disconnects++;
     this.#stopReconnecting?.abort();
 
-    if (this.#leaving !== undefined) return this.#leaving;
+    if (this.#leaving !== undefined) {
+      await this.#leaving;
+      return;
+    }
     // Already ended, by a drop or a failed attempt: its `disconnected` may
     // still be on its way.
-    if (this.#status === ClientStatus.Disconnected) return this.#disconnectedDelivered;
+    if (this.#status === ClientStatus.Disconnected) {
+      await this.#disconnectedDelivered;
+      return;
+    }
 
     // The server may hold a session for this client from the moment clientinit
     // is out, which is as soon as the keys exist, well before Connected.
