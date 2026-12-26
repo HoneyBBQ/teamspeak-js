@@ -39,8 +39,8 @@ describe("S3TransferError", () => {
     expect(foreignS3 instanceof TeamspeakError).toBe(true);
     expect(foreignClassic instanceof S3TransferError).toBe(false);
     expect(foreignUnsupported instanceof S3TransferError).toBe(false);
-    expect((null as unknown) instanceof S3TransferError).toBe(false);
-    expect(("nope" as unknown) instanceof S3TransferError).toBe(false);
+    expect(S3TransferError[Symbol.hasInstance](null)).toBe(false);
+    expect(S3TransferError[Symbol.hasInstance]("nope")).toBe(false);
   });
 });
 
