@@ -338,22 +338,16 @@ async function forEachSourceChunk(
   if (data instanceof Blob || isReadableStream(data)) {
     const readable = data instanceof Blob ? data.stream() : data;
     const reader = readable.getReader();
-    let finished = false;
     try {
       for (;;) {
         const readPromise = reader.read();
         readPromise.catch(() => {});
         const { done, value } = await abortable(readPromise, signal);
-        if (done) {
-          finished = true;
-          return;
-        }
+        if (done) return;
         await onChunk(value);
       }
     } catch (error) {
-      if (!finished) {
-        await reader.cancel(error).catch(() => {});
-      }
+      await reader.cancel(error).catch(() => {});
       throw error;
     } finally {
       reader.releaseLock();
@@ -361,22 +355,16 @@ async function forEachSourceChunk(
   }
 
   const iterator = data[Symbol.asyncIterator]();
-  let finished = false;
   try {
     for (;;) {
       const nextPromise = iterator.next();
       nextPromise.catch(() => {});
       const { done, value } = await abortable(nextPromise, signal);
-      if (done) {
-        finished = true;
-        return;
-      }
+      if (done) return;
       await onChunk(value);
     }
   } catch (error) {
-    if (!finished) {
-      await iterator.return?.().catch(() => {});
-    }
+    await iterator.return?.().catch(() => {});
     throw error;
   }
 }
@@ -405,21 +393,15 @@ async function waitForServerClose(
   signal: AbortSignal,
 ): Promise<void> {
   const reader = readable.getReader();
-  let finished = false;
   try {
     for (;;) {
       const readPromise = reader.read();
       readPromise.catch(() => {});
       const { done } = await abortable(readPromise, signal);
-      if (done) {
-        finished = true;
-        return;
-      }
+      if (done) return;
     }
   } catch (error) {
-    if (!finished) {
-      await reader.cancel(error).catch(() => {});
-    }
+    await reader.cancel(error).catch(() => {});
     if (signal.aborted) throw error;
     if (error instanceof FileTransferError) throw error;
     const message = error instanceof Error ? error.message : String(error);
