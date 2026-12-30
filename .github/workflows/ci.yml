@@ -69,7 +69,7 @@ jobs:
         run: pnpm test:coverage
       - name: Upload coverage to Codecov
         if: matrix.node-version == '24' && !cancelled()
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/lcov.info
@@ -482,7 +482,7 @@ jobs:
       # Codecov merges multiple shard uploads for the same commit and flag.
       - name: Upload coverage to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ${{ matrix.shard.run_instance && './coverage-integration/lcov.info,./coverage-instance/lcov.info' || './coverage-integration/lcov.info' }}
@@ -598,7 +598,7 @@ jobs:
             test/seam/live/query/idle.integration.test.ts
       - name: Upload coverage to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage-idle/lcov.info
