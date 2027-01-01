@@ -360,9 +360,12 @@ export function exerciseBrowserBundle(customDialer) {
         const client = new QueryClient({
           transport: webQuery({ url: `http://127.0.0.1:${port}`, apiKey: "seam-key" }),
         });
-        await client.connect();
-        expect(client.serverFamily).toBe("ts6");
-        await client.disconnect();
+        try {
+          await client.connect();
+          expect(client.serverFamily).toBe("ts6");
+        } finally {
+          await client.disconnect().catch(() => {});
+        }
       } finally {
         const closed = once(server, "close");
         server.close();

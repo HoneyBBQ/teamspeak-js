@@ -195,6 +195,7 @@ export class FakeVoiceServer {
   #s2cPacketId = 0;
   #ackPacketId = 0;
   #clientEndpoint: { address: string; port: number } | undefined;
+  #closed = false;
 
   private constructor(socket: Socket, options: FakeVoiceServerOptions) {
     this.#socket = socket;
@@ -229,6 +230,8 @@ export class FakeVoiceServer {
   }
 
   async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
     const closed = once(this.#socket, "close");
     this.#socket.close();
     await closed;
@@ -254,7 +257,7 @@ export class FakeVoiceServer {
   }
 
   #sendDatagram(tag: Uint8Array, header: Uint8Array, payload: Uint8Array): void {
-    if (!this.#clientEndpoint) return;
+    if (!this.#clientEndpoint || this.#closed) return;
     const out = Buffer.alloc(8 + header.length + payload.length);
     out.set(tag.subarray(0, 8), 0);
     out.set(header, 8);
@@ -345,6 +348,7 @@ export class FakeVoiceServer {
       }
 
       if (name === "clientdisconnect") {
+        this.#sendCommand("notifyclientleftview cfid=1 ctid=0 reasonid=8 clid=1");
         return;
       }
 

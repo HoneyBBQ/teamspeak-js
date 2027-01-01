@@ -6,7 +6,7 @@ import {
   type AddressInfo,
   type Server as NetServer,
 } from "node:net";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { asChannelID, getVersion, whoAmI, type CommandRequest } from "@honeybbq/teamspeak";
 import {
   FileTransferError,
@@ -19,12 +19,8 @@ import { QueryClient, WebQueryHttpError, webQuery } from "@honeybbq/teamspeak/qu
 
 const CID = asChannelID(1n);
 
-const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
-  while (cleanups.length > 0) {
-    await cleanups.pop()!().catch(() => {});
-  }
 });
 
 describe("Reverse proxy 413, Classic FT 5s ftstop cliff, and resume fault seam", () => {
@@ -75,7 +71,7 @@ describe("Reverse proxy 413, Classic FT 5s ftstop cliff, and resume fault seam",
 
     proxy.listen(0, "127.0.0.1");
     await once(proxy, "listening");
-    cleanups.push(async () => {
+    onTestFinished(async () => {
       const closed = once(proxy, "close");
       proxy.close();
       await closed;
@@ -85,7 +81,7 @@ describe("Reverse proxy 413, Classic FT 5s ftstop cliff, and resume fault seam",
     const client = new QueryClient({
       transport: webQuery({ url: `http://127.0.0.1:${port}`, apiKey: "proxy-key" }),
     });
-    cleanups.push(() => client.disconnect());
+    onTestFinished(() => client.disconnect().catch(() => {}));
     await client.connect();
 
     // Send an oversized snapshot payload (> BODY_LIMIT_BYTES)
@@ -138,22 +134,24 @@ describe("Reverse proxy 413, Classic FT 5s ftstop cliff, and resume fault seam",
 
     const runWithElapsed = async (elapsedMs: number): Promise<string[]> => {
       let fakeNow = 10_000;
-      vi.spyOn(performance, "now").mockImplementation(() => fakeNow);
+      const spy = vi.spyOn(performance, "now").mockImplementation(() => fakeNow);
+      try {
+        const { client, commands } = makeControlClient();
+        const slowFailingDialer: FileTransferDialer = async () => {
+          fakeNow += elapsedMs;
+          throw new FileTransferError(`dial timed out after ${elapsedMs}ms`);
+        };
 
-      const { client, commands } = makeControlClient();
-      const slowFailingDialer: FileTransferDialer = async () => {
-        fakeNow += elapsedMs;
-        throw new FileTransferError(`dial timed out after ${elapsedMs}ms`);
-      };
-
-      await expect(
-        uploadFile(client, CID, "/cliff.bin", new Uint8Array([1, 2, 3]), {
-          overwrite: true,
-          dialer: slowFailingDialer,
-        }),
-      ).rejects.toBeInstanceOf(FileTransferError);
-      vi.restoreAllMocks();
-      return commands;
+        await expect(
+          uploadFile(client, CID, "/cliff.bin", new Uint8Array([1, 2, 3]), {
+            overwrite: true,
+            dialer: slowFailingDialer,
+          }),
+        ).rejects.toBeInstanceOf(FileTransferError);
+        return commands;
+      } finally {
+        spy.mockRestore();
+      }
     };
 
     // Under 5,000 ms (4,999 ms): server still holds the negotiated transfer -> MUST send ftstop.
@@ -238,7 +236,7 @@ describe("Reverse proxy 413, Classic FT 5s ftstop cliff, and resume fault seam",
 
     ftServer.listen(0, "127.0.0.1");
     await once(ftServer, "listening");
-    cleanups.push(async () => {
+    onTestFinished(async () => {
       const closed = once(ftServer, "close");
       ftServer.close();
       await closed;

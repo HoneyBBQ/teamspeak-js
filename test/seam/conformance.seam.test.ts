@@ -18,7 +18,7 @@ import {
   type AddressInfo,
   type Server as NetServer,
 } from "node:net";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   ErrorCode,
   ServerError,
@@ -307,17 +307,10 @@ async function createCertifiedFake(family: "ts3" | "ts6"): Promise<CertifiedFake
   };
 }
 
-const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => {
-  while (cleanups.length > 0) {
-    await cleanups.pop()!().catch(() => {});
-  }
-});
-
 describe.each(["ts3", "ts6"] as const)("Certified-fake conformance seam (%s profile)", (family) => {
   it("handles restricted browse power (2568): uploadFile succeeds, listFiles rejects with 2568", async () => {
     const fake = await createCertifiedFake(family);
-    cleanups.push(() => fake.close());
+    onTestFinished(() => fake.close().catch(() => {}));
 
     const restricted = fake.clientFor({
       browsePower: false,
@@ -341,7 +334,7 @@ describe.each(["ts3", "ts6"] as const)("Certified-fake conformance seam (%s prof
 
   it("normalizes empty channel listings (1281 -> []) and TS3 2054 vs TS6 2051 missing channel-0 assets (-> undefined)", async () => {
     const fake = await createCertifiedFake(family);
-    cleanups.push(() => fake.close());
+    onTestFinished(() => fake.close().catch(() => {}));
 
     const admin = fake.clientFor({
       browsePower: true,
@@ -372,7 +365,7 @@ describe.each(["ts3", "ts6"] as const)("Certified-fake conformance seam (%s prof
 describe("Certified-fake TS6 non-empty channel-0 S3 icon directory creation (2049)", () => {
   it("rejects uploadS3Icon with 2049 (0 storage PUTs) when channel 0 has an avatar and caller lacks directory create power, then succeeds with admin", async () => {
     const fake = await createCertifiedFake("ts6");
-    cleanups.push(() => fake.close());
+    onTestFinished(() => fake.close().catch(() => {}));
 
     const restrictedIconUploader = fake.clientFor({
       browsePower: true,

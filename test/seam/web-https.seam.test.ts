@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer, globalAgent, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { rootCertificates } from "node:tls";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { QueryClient, WebQueryTransport, webQuery } from "@honeybbq/teamspeak/query";
 import { fetchTrusting } from "./helpers/trusting-fetch.js";
 
@@ -18,18 +18,9 @@ const answers: Record<string, unknown[]> = {
   whoami: [{ virtualserver_status: "online", client_id: "1", client_nickname: "serveradmin" }],
 };
 
-let server: Server | undefined;
-afterEach(async () => {
-  if (server === undefined) return;
-  const closing = once(server, "close");
-  server.close();
-  await closing;
-  server = undefined;
-});
-
 /** An HTTPS WebQuery stand-in on a free port; its URL. */
 async function listen(): Promise<string> {
-  server = createServer({ cert, key }, (req, res) => {
+  const server: Server = createServer({ cert, key }, (req, res) => {
     const name = (req.url ?? "").split("/").pop() ?? "";
     req.resume();
     res.setHeader("content-type", "application/json");
@@ -37,6 +28,11 @@ async function listen(): Promise<string> {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
+  onTestFinished(async () => {
+    const closing = once(server, "close");
+    server.close();
+    await closing;
+  });
   return `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
@@ -46,6 +42,7 @@ describe("WebQuery over HTTPS", () => {
     const client = new QueryClient({
       transport: webQuery({ url, apiKey: "k", fetch: fetchTrusting(ca) }),
     });
+    onTestFinished(() => client.disconnect().catch(() => {}));
     await client.connect();
     expect(client.serverFamily).toBe("ts3");
   });
@@ -56,6 +53,7 @@ describe("WebQuery over HTTPS", () => {
     globalAgent.options.ca = [...rootCertificates, ca.toString()];
     try {
       const client = new QueryClient({ transport: webQuery({ url, apiKey: "k" }) });
+      onTestFinished(() => client.disconnect().catch(() => {}));
       await client.connect();
       expect(client.serverFamily).toBe("ts3");
     } finally {
