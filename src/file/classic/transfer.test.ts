@@ -21,11 +21,20 @@ import type {
   FileUploadInfo,
 } from "./index.js";
 
+function deferred<T = void>(): { readonly promise: Promise<T>; resolve(value: T): void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 const servers: Server[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const server of servers.splice(0)) server.close();
   vi.restoreAllMocks();
 });
@@ -168,19 +177,15 @@ describe("dialFileTransfer", () => {
 
     const controller = new AbortController();
     const { stream, closed } = memoryStream();
-    let resolveLate!: (s: FileTransferStream) => void;
+    const late = deferred<FileTransferStream>();
     const pending = dialFileTransfer("127.0.0.1", 30033, "k", {
       signal: controller.signal,
-      dialer: () =>
-        new Promise<FileTransferStream>((resolve) => {
-          resolveLate = resolve;
-        }),
+      dialer: () => late.promise,
     });
     controller.abort(reason);
     await expect(pending).rejects.toBe(reason);
-    resolveLate(stream);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(closed()).toBe(true);
+    late.resolve(stream);
+    await vi.waitFor(() => expect(closed()).toBe(true));
   });
 
   it("refuses invalid ports before dialling", async () => {
@@ -197,16 +202,32 @@ describe("dialFileTransfer", () => {
   });
 
   it("applies the idle limit and abort signal to a stuck key write and destroys the underlying socket", async () => {
-    const stuckIdle = new Duplex({ read() {}, write() {} });
-    const idleErr = await dialFileTransfer("h", 1, "k", {
+    vi.useFakeTimers();
+    const idleWriteStarted = deferred();
+    const stuckIdle = new Duplex({
+      read() {},
+      write() {
+        idleWriteStarted.resolve();
+      },
+    });
+    const idlePending = dialFileTransfer("h", 1, "k", {
       dialer: async () => fromNodeSocket(stuckIdle),
       idleTimeoutMs: 30,
     }).catch((e: unknown) => e);
+    await idleWriteStarted.promise;
+    await vi.advanceTimersByTimeAsync(30);
+    const idleErr = await idlePending;
     expect(idleErr).toBeInstanceOf(FileTransferError);
     expect(((idleErr as Error).cause as Error).name).toBe("TimeoutError");
     expect(stuckIdle.destroyed).toBe(true);
 
-    const stuckAbort = new Duplex({ read() {}, write() {} });
+    const abortWriteStarted = deferred();
+    const stuckAbort = new Duplex({
+      read() {},
+      write() {
+        abortWriteStarted.resolve();
+      },
+    });
     const controller = new AbortController();
     const reason = new Error("enough");
     const pending = dialFileTransfer("h", 1, "k", {
@@ -214,7 +235,7 @@ describe("dialFileTransfer", () => {
       signal: controller.signal,
       idleTimeoutMs: 0,
     });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await abortWriteStarted.promise;
     controller.abort(reason);
     await expect(pending).rejects.toBe(reason);
     expect(stuckAbort.destroyed).toBe(true);
@@ -237,17 +258,14 @@ describe("uploadFileData", () => {
     serverFileTransferID: asServerFileTransferID(1),
   };
 
-  async function closingAfter(
-    bytes: number,
-    delayMs = 0,
-  ): Promise<{ server: Server; got: Uint8Array[] }> {
+  async function closingAfter(bytes: number): Promise<{ server: Server; got: Uint8Array[] }> {
     const got: Uint8Array[] = [];
     const server = await listen((socket) => {
       let received = 0;
       socket.on("data", (chunk) => {
         got.push(new Uint8Array(Buffer.from(chunk)));
         received += chunk.length;
-        if (received >= bytes) setTimeout(() => socket.end(), delayMs);
+        if (received >= bytes) socket.end();
       });
     });
     return { server, got };
@@ -282,7 +300,22 @@ describe("uploadFileData", () => {
   });
 
   it("resolves only once the server has closed the connection (TeamSpeak half-close quirk)", async () => {
-    const { server } = await closingAfter("keyhello".length, 150);
+    const allReceived = deferred();
+    const releaseClose = deferred();
+    let received = 0;
+    let serverSawFin = false;
+    const server = await listen((socket) => {
+      socket.on("end", () => {
+        serverSawFin = true;
+      });
+      socket.on("data", (chunk) => {
+        received += chunk.length;
+        if (received >= "keyhello".length) {
+          allReceived.resolve();
+          void releaseClose.promise.then(() => socket.end());
+        }
+      });
+    });
     const info: FileUploadInfo = {
       ...baseInfo,
       port: portOf(server),
@@ -290,9 +323,20 @@ describe("uploadFileData", () => {
       seekPosition: 0n,
     };
 
-    const started = performance.now();
-    await uploadFileData("127.0.0.1", info, enc.encode("hello"));
-    expect(performance.now() - started).toBeGreaterThanOrEqual(120);
+    let resolved = false;
+    const upload = uploadFileData("127.0.0.1", info, enc.encode("hello")).then(() => {
+      resolved = true;
+    });
+
+    await allReceived.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(resolved).toBe(false);
+    expect(serverSawFin).toBe(false);
+
+    releaseClose.resolve();
+    await upload;
+    expect(resolved).toBe(true);
   });
 
   it("fails an upload the server never closes, at the idle limit", async () => {
@@ -313,8 +357,12 @@ describe("uploadFileData", () => {
   });
 
   it("fails an upload the server closes before every byte is written", async () => {
+    const serverClosed = deferred();
     const server = await listen((socket) => {
-      socket.on("data", () => socket.destroy());
+      socket.on("data", () => {
+        socket.destroy();
+        serverClosed.resolve();
+      });
     });
     const info: FileUploadInfo = {
       ...baseInfo,
@@ -325,8 +373,10 @@ describe("uploadFileData", () => {
     const chunk = new Uint8Array(64 * 1024);
     const source: AsyncIterable<Uint8Array> = {
       async *[Symbol.asyncIterator]() {
+        yield chunk;
+        await serverClosed.promise;
         for (;;) {
-          await new Promise((resolve) => setTimeout(resolve, 5));
+          await new Promise<void>((resolve) => setImmediate(resolve));
           yield chunk;
         }
       },
@@ -370,16 +420,21 @@ describe("uploadFileData", () => {
     expect(shortErr).toBeInstanceOf(FileTransferError);
     expect((shortErr as Error).message).toMatch(/ended after 5 of the declared 10 bytes/);
 
-    const longServer = await closingAfter(Number.POSITIVE_INFINITY);
+    const longGot: Uint8Array[] = [];
+    const longClosed = deferred();
+    const longServer = await listen((socket) => {
+      socket.on("data", (chunk) => longGot.push(new Uint8Array(Buffer.from(chunk))));
+      socket.once("close", () => longClosed.resolve());
+    });
     const longErr = await uploadFileData(
       "127.0.0.1",
-      { ...baseInfo, port: portOf(longServer.server), size: 5n, seekPosition: 0n },
+      { ...baseInfo, port: portOf(longServer), size: 5n, seekPosition: 0n },
       enc.encode("hello-and-more"),
     ).catch((e: unknown) => e);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await longClosed.promise;
     expect(longErr).toBeInstanceOf(FileTransferError);
     expect((longErr as Error).message).toMatch(/more than the declared 5 bytes/);
-    expect(dec.decode(concatBytes(longServer.got))).toBe("keyhello");
+    expect(dec.decode(concatBytes(longGot))).toBe("keyhello");
   });
 
   it("sends only the remaining bytes from seekPosition and rejects invalid seekPosition", async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "./index.js";
 import type { QueryClientOptions, QueryTransport, QueryTransportDescriptor } from "./index.js";
 import type {
@@ -65,14 +65,9 @@ function clientOn(
   return new QueryClient({ server: { id: 1 }, ...options, transport: custom });
 }
 
-/** Poll until `done`, for the delivery that happens a microtask later. */
-async function waitFor(done: () => boolean, timeoutMs = 1_000): Promise<void> {
-  const until = Date.now() + timeoutMs;
-  while (!done()) {
-    if (Date.now() > until) throw new Error("condition not met in time");
-    await new Promise((r) => setTimeout(r, 1));
-  }
-}
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 /** Connect a client the transport answers by itself, so events can be pushed. */
 async function connected(options: Partial<QueryClientOptions> = {}): Promise<{
@@ -467,7 +462,7 @@ describe("QueryClient events", () => {
 
       transport.receive("notifytextmessage targetmode=1 msg=first");
       transport.receive("notifytextmessage targetmode=1 msg=second");
-      await waitFor(() => thrown.length === 2);
+      await vi.waitFor(() => expect(thrown).toHaveLength(2));
     } finally {
       process.off("uncaughtException", onUncaught);
     }
@@ -709,9 +704,13 @@ describe("QueryClient: what it knows of the server it is on", () => {
     });
     await client.connect();
     await client.use({ id: 2 });
+    vi.useFakeTimers();
     const first = transports[0]!;
     first.onClose?.(new Error("dropped"));
-    await waitFor(() => transports.length === 2 && client.status === "connected");
+    // Advance past the 1 ms reconnect delay and empty-row quiet window on clientlist.
+    await vi.advanceTimersByTimeAsync(100);
+    expect(transports).toHaveLength(2);
+    expect(client.status).toBe("connected");
 
     const second = transports[1]!.sent.filter(
       (l) => l.startsWith("use") || l.startsWith("servernotifyregister"),
@@ -729,7 +728,6 @@ describe("QueryClient ban and token notifications", () => {
     const seen: string[] = [];
     client.on("notification", (n) => seen.push(`${n.name}:${n.params["op"]}`));
     transport.receive("notifybanupdate op=add banid=4 name=zz", "notifybanupdate op=delall");
-    await waitFor(() => seen.length === 2);
     expect(seen).toEqual(["notifybanupdate:add", "notifybanupdate:delall"]);
     expect(NotificationName.BanUpdate).toBe("notifybanupdate");
   });

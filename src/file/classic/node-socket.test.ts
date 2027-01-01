@@ -6,6 +6,14 @@ import { FileTransferError } from "./errors.js";
 import { defaultFileTransferDialer as nodeDialer } from "./node-dialer.js";
 import { fromNodeSocket } from "./node-socket.js";
 
+function deferred<T = void>(): { readonly promise: Promise<T>; resolve(value: T): void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
 const servers: Server[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) server.close();
@@ -69,18 +77,38 @@ describe("fromNodeSocket", () => {
 
   it("handles write backpressure via drain and reports localAddr for IPv4 and IPv6 sockets", async () => {
     const written: Uint8Array[] = [];
+    let pendingCallback = deferred<() => void>();
     const slow = new Duplex({
       highWaterMark: 4,
       read() {},
       write(chunk: Uint8Array, _encoding, callback) {
         written.push(new Uint8Array(chunk));
-        setTimeout(callback, 10);
+        const current = pendingCallback;
+        pendingCallback = deferred<() => void>();
+        current.resolve(() => callback());
       },
     });
     const stream = fromNodeSocket(slow);
     const writer = stream.writable.getWriter();
-    await writer.write(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]));
-    await writer.write(new Uint8Array([9, 10]));
+
+    let firstDone = false;
+    const firstCallback = pendingCallback.promise;
+    const firstWrite = writer.write(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])).then(() => {
+      firstDone = true;
+    });
+    const finishFirst = await firstCallback;
+    await Promise.resolve();
+    expect(firstDone).toBe(false);
+    finishFirst();
+    await firstWrite;
+    expect(firstDone).toBe(true);
+
+    const secondCallback = pendingCallback.promise;
+    const secondWrite = writer.write(new Uint8Array([9, 10]));
+    const finishSecond = await secondCallback;
+    finishSecond();
+    await secondWrite;
+
     writer.releaseLock();
     stream.close();
     expect(written).toEqual([new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]), new Uint8Array([9, 10])]);
@@ -114,9 +142,11 @@ describe("fromNodeSocket", () => {
     stream.close();
 
     // Also when the error arrives after socket.write() is already in flight.
+    const writeStarted = deferred();
     const inflight = new Duplex({
       read() {},
       write() {
+        writeStarted.resolve();
         // Deliberately never calls callback.
       },
     });
@@ -125,7 +155,7 @@ describe("fromNodeSocket", () => {
     const r2 = s2.readable.getReader();
     const pWrite = w2.write(new Uint8Array([2]));
     const pRead = r2.read();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await writeStarted.promise;
     const lateErr = new Error("EPIPE");
     inflight.destroy(lateErr);
     await expect(pWrite).rejects.toBe(lateErr);

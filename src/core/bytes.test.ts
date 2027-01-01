@@ -276,17 +276,22 @@ describe("fromNodeWritable", () => {
     // 1. Backpressure through a real Node Writable with tiny highWaterMark.
     const received: Uint8Array[] = [];
     let ended = false;
+    let drains = 0;
     const slow = new Writable({
       highWaterMark: 4,
       write(chunk: Uint8Array, _encoding, callback) {
         received.push(new Uint8Array(chunk));
-        setTimeout(callback, 5);
+        setImmediate(callback);
       },
       final(callback) {
         ended = true;
         callback();
       },
     });
+    const onDrain = (): void => {
+      drains++;
+    };
+    slow.on("drain", onDrain);
 
     const source = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -299,7 +304,9 @@ describe("fromNodeWritable", () => {
     expect(byteSource).toBe(source);
 
     await source.pipeTo(fromNodeWritable(slow));
-    // Must not have called end().
+    slow.off("drain", onDrain);
+    // Must not have called end(), and backpressure actually waited on drain.
+    expect(drains).toBeGreaterThanOrEqual(1);
     expect(ended).toBe(false);
     expect(slow.writableEnded).toBe(false);
     expect(slow.listenerCount("drain")).toBe(0);
@@ -315,19 +322,21 @@ describe("fromNodeWritable", () => {
     const failing = new Writable({
       highWaterMark: 1,
       write(_chunk, _encoding, callback) {
-        setTimeout(() => callback(new Error("EIO")), 5);
+        setImmediate(() => callback(new Error("EIO")));
       },
     });
+    const failingClosed = new Promise<void>((resolve) => failing.once("close", resolve));
     const writer = fromNodeWritable(failing).getWriter();
     await expect(writer.write(new Uint8Array([1, 2, 3]))).rejects.toThrow("EIO");
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    await failingClosed;
     expect(failing.listenerCount("error")).toBe(0);
     expect(failing.listenerCount("close")).toBe(0);
 
     // 3. Already-destroyed real Node Writable must reject instead of hanging.
     const dead = new PassThrough();
+    const deadClosed = new Promise<void>((resolve) => dead.once("close", resolve));
     dead.destroy();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await deadClosed;
     const deadWriter = fromNodeWritable(dead).getWriter();
     await expect(deadWriter.write(new Uint8Array([1]))).rejects.toThrow();
   });

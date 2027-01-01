@@ -29,6 +29,10 @@ import type {
 } from "./types.js";
 import { FakeClient, param, settle } from "./testing/fake-client.js";
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 const SELF = 1;
 const OTHER = 7;
 const STREAM = "11111111-2222-3333-4444-555555555555";
@@ -1867,9 +1871,6 @@ describe("review fixes", () => {
     const fake = (): void => {
       vi.useFakeTimers();
     };
-    afterEach(() => {
-      vi.useRealTimers();
-    });
 
     it("drops its streams, with the cause gone, once the flag has stayed clear for the grace", () => {
       fake();
@@ -2149,15 +2150,11 @@ describe("review fixes", () => {
     const { client, streams } = setup();
     const pub = await publishOne(client, streams);
     vi.useFakeTimers();
-    try {
-      const ended: StreamEnded[] = [];
-      pub.on("ended", (e) => ended.push(e));
-      client.emit("clientUpdated", { clientID: client.clientID, changes: { isStreaming: false } });
-      vi.advanceTimersByTime(2000);
-      expect(ended).toEqual([{ cause: "gone", reason: 0 }]);
-    } finally {
-      vi.useRealTimers();
-    }
+    const ended: StreamEnded[] = [];
+    pub.on("ended", (e) => ended.push(e));
+    client.emit("clientUpdated", { clientID: client.clientID, changes: { isStreaming: false } });
+    vi.advanceTimersByTime(2000);
+    expect(ended).toEqual([{ cause: "gone", reason: 0 }]);
   });
 });
 

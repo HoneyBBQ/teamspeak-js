@@ -1,9 +1,17 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CommandTimeoutError } from "@honeybbq/teamspeak";
 import { QueryClient } from "./client.js";
 import { WebQueryHttpError, WebQueryTransport } from "./web.js";
+
+function deferred<T = void>(): { readonly promise: Promise<T>; resolve(value: T): void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
 
 const servers: Server[] = [];
 afterEach(() => {
@@ -78,28 +86,29 @@ describe("WebQuery transport requests", () => {
     );
     const rows = await client.exec("version");
     expect(rows).toEqual([{ version: "3.13.8" }]);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(aborted).toBe(1);
+    await vi.waitFor(() => expect(aborted).toBe(1));
     await client.disconnect();
   });
 
   it("close() aborts a request in flight, and no line is delivered for it", async () => {
-    const url = await listen(() => {});
+    const received = deferred();
+    const url = await listen(() => {
+      received.resolve();
+    });
     const transport = new WebQueryTransport({ url, apiKey: "k" });
     const got: string[] = [];
     transport.onLine = (l) => got.push(l);
     const sending = transport.send("hostinfo");
-    await new Promise((r) => setTimeout(r, 30));
+    await received.promise;
     await transport.close();
     await expect(sending).rejects.toThrow();
     expect(got).toEqual([]);
   });
 
   it("never delivers the answer of a request that was aborted, even from a fetch that ignores the signal", async () => {
-    let release!: () => void;
-    const late = new Promise<void>((r) => (release = r));
+    const late = deferred();
     const fetchIgnoringSignal = (async () => {
-      await late;
+      await late.promise;
       return new Response(answer([{ stale: "1" }]), { status: 200 });
     }) as unknown as typeof fetch;
     const transport = new WebQueryTransport({
@@ -112,7 +121,7 @@ describe("WebQuery transport requests", () => {
     const abort = new AbortController();
     const sending = transport.send("hostinfo", { signal: abort.signal });
     abort.abort();
-    release();
+    late.resolve();
     await expect(sending).rejects.toThrow();
     expect(got).toEqual([]);
   });

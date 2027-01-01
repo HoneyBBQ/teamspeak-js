@@ -4,15 +4,18 @@ import { QueryClient, connectSsh, sshQuery, tcpQuery } from "./index.js";
 import type { QueryTransportDescriptor, SshChannel, SshClient } from "./index.js";
 import { CommandTimeoutError } from "@honeybbq/teamspeak";
 
-type Channel = Duplex & SshChannel & { feed(text: string): void; writes: string[] };
+type Channel = Duplex &
+  SshChannel & { feed(text: string): void; sent(n: number): Promise<void>; writes: string[] };
 
 function channelOf(): Channel {
   const writes: string[] = [];
+  const waiters: Array<() => void> = [];
   const stream = new Duplex({
     read() {},
     write(chunk, _encoding, callback) {
       const text = Buffer.from(chunk).toString();
       writes.push(text);
+      for (const wake of waiters.splice(0)) wake();
       callback();
       // The server answers `quit` by ending the session.
       if (text === "quit\n") queueMicrotask(() => stream.emit("close"));
@@ -20,6 +23,9 @@ function channelOf(): Channel {
   }) as Channel;
   stream.writes = writes;
   stream.feed = (text) => stream.emit("data", Buffer.from(text));
+  stream.sent = async (n: number): Promise<void> => {
+    while (writes.length < n) await new Promise<void>((r) => waiters.push(r));
+  };
   return stream;
 }
 
@@ -45,21 +51,16 @@ function sshOver(channel: SshChannel): SshClient {
 const OK = "error id=0 msg=ok\n\r";
 const BANNER = "TS3\n\rWelcome.\n\r";
 
-/** Real timers until the handshake commands are done, then fake ones. */
+/** Drive the handshake deterministically without wall-clock sleeps. */
 async function connected(
   transport: QueryTransportDescriptor,
   channel: Channel,
 ): Promise<QueryClient> {
   const client = new QueryClient({ transport });
   const connecting = client.connect();
-  const sent = async (n: number): Promise<void> => {
-    while (channel.writes.length < n) await new Promise((r) => setTimeout(r, 2));
-  };
-  await new Promise((r) => setTimeout(r, 5));
-  channel.feed(BANNER);
-  await sent(1);
-  channel.feed(`version=6.0.0 build=1 platform=Linux\n\r${OK}`);
-  await sent(2);
+  await channel.sent(1);
+  channel.feed(`${BANNER}version=6.0.0 build=1 platform=Linux\n\r${OK}`);
+  await channel.sent(2);
   channel.feed(`client_id=1\n\r${OK}`);
   await connecting;
   channel.writes.length = 0;
@@ -76,9 +77,9 @@ describe("the SSH nudge for a held reply", () => {
   let client: QueryClient;
 
   beforeEach(async () => {
+    vi.useFakeTimers();
     channel = channelOf();
     client = await connected(sshQuery({ host: "h", connection: sshOver(channel) }), channel);
-    vi.useFakeTimers();
   });
   afterEach(async () => {
     vi.useRealTimers();
@@ -184,14 +185,12 @@ describe("the SSH nudge for a held reply", () => {
     await client.disconnect();
     const plain = channelOf();
     const ssh = sshOver(plain);
-    vi.useRealTimers();
     const other = await connected(
       {
         open: () => connectSsh({ host: "h", connection: ssh }),
       },
       plain,
     );
-    vi.useFakeTimers();
     const done = other.exec("version", { timeoutMs: 60_000 });
     await flush();
     await vi.advanceTimersByTimeAsync(5_000);
@@ -202,12 +201,10 @@ describe("the SSH nudge for a held reply", () => {
     await other.disconnect();
 
     const tcpChannel = channelOf();
-    vi.useRealTimers();
     const tcpClient = await connected(
       tcpQuery({ host: "h", connect: () => tcpChannel }),
       tcpChannel,
     );
-    vi.useFakeTimers();
     const tcpDone = tcpClient.exec("version", { timeoutMs: 60_000 });
     await flush();
     await vi.advanceTimersByTimeAsync(5_000);

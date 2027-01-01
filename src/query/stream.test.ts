@@ -1,12 +1,16 @@
 import { createServer } from "node:net";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LineTooLongError } from "./errors.js";
 import { LineReader, MAX_LINE_BYTES } from "./lines.js";
 import { StreamTransport, type QueryStream } from "./stream.js";
 import { connectTcp } from "./tcp.js";
 import { QueryClient } from "./client.js";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 /** A stream that records what is written and lets the test feed it. */
 class FakeStream implements QueryStream {
@@ -252,13 +256,9 @@ describe("StreamTransport", () => {
     transport.onClose = (error) => closed.push(error);
 
     vi.useFakeTimers();
-    try {
-      const closing = transport.close();
-      await vi.advanceTimersByTimeAsync(1_500);
-      await closing;
-    } finally {
-      vi.useRealTimers();
-    }
+    const closing = transport.close();
+    await vi.advanceTimersByTimeAsync(1_500);
+    await closing;
 
     expect(stream.ended).toBe(true);
     expect(released).toBe(1);
@@ -314,6 +314,8 @@ describe("connectTcp", () => {
           socket.write("error id=0 msg=ok\n\r");
         } else if (data.toString().startsWith("whoami")) {
           socket.write("client_id=1 client_nickname=serveradmin\n\rerror id=0 msg=ok\n\r");
+        } else if (data.toString().startsWith("quit")) {
+          socket.end();
         }
       });
     });
