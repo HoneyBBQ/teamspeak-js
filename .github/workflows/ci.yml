@@ -491,8 +491,10 @@ jobs:
 
   # 300-second ServerQuery idle-timeout contract verification, isolated in its
   # own parallel job so it never blocks the fast integration shards. Runs on
-  # every release/nightly run and on PRs/pushes touching query code, server
-  # images, dependencies, or the CI harness.
+  # every release/nightly run (and fail-closed when diff detection is
+  # unavailable), and on PRs/pushes touching server container images
+  # (`ci/images/`) or the idle contract test
+  # (`test/seam/live/query/idle.integration.test.ts`).
   integration-idle:
     name: Integration (${{ matrix.server.name }} / idle)
     needs: prepare

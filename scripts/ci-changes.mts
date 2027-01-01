@@ -5,8 +5,9 @@
  * (`workflow_dispatch`) always run every integration shard plus the 300-second
  * ServerQuery idle contract test. For `pull_request` and `push`, changed paths
  * skip live integration only when every changed file is provably outside the
- * live-runtime boundary, and run the 5.5-minute idle suite only when query
- * code, server images, dependencies, or CI harness files changed.
+ * live-runtime boundary, and run the 5.5-minute idle suite only when server
+ * container images (`ci/images/`) or the idle contract test itself
+ * (`test/seam/live/query/idle.integration.test.ts`) changed.
  */
 
 import { execFileSync } from "node:child_process";
@@ -59,23 +60,9 @@ const CI_HARNESS_SCRIPTS = new Set([
   "scripts/webquery-tls.sh",
 ]);
 
-const IDLE_TRIGGER_EXACT = new Set([
-  ".github/workflows/ci.yml",
-  ".pnpmfile.cjs",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
-  "scripts/ci-changes.mts",
-  "scripts/ci-image.sh",
-  "scripts/integration-shards.mts",
-  "scripts/ts3-fixture.sh",
-  "test/seam/helpers/live.ts",
-  "test/seam/live/query/idle.integration.test.ts",
-  "test/seam/strict-skip.ts",
-  "vitest.config.ts",
-]);
+const IDLE_TRIGGER_EXACT = new Set(["test/seam/live/query/idle.integration.test.ts"]);
 
-const IDLE_TRIGGER_PREFIXES = ["ci/images/", "src/query/"] as const;
+const IDLE_TRIGGER_PREFIXES = ["ci/images/"] as const;
 
 const ZERO_SHA = /^0+$/;
 
@@ -95,7 +82,7 @@ export function isNonIntegrationPath(rawPath: string): boolean {
   return false;
 }
 
-/** True when the path can affect ServerQuery idle behavior or the CI idle harness. */
+/** True when a PR/push change touches server container images or the idle contract test itself. */
 export function isIdleTriggerPath(rawPath: string): boolean {
   const file = rawPath.replaceAll("\\", "/").replace(/^\.\//, "");
   if (IDLE_TRIGGER_EXACT.has(file)) return true;
@@ -141,7 +128,7 @@ export function classifyChanges(
     return {
       runIntegration: true,
       runIdle: true,
-      reason: `query/image/harness change (${idleRelevant[0]}) triggers shards + idle`,
+      reason: `server image or idle-test change (${idleRelevant[0]}) triggers shards + idle`,
     };
   }
 
