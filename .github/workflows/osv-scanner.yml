@@ -1,8 +1,10 @@
 name: OSV-Scanner
 
-# Checks the lockfiles against the OSV database, which has advisories that
-# the audit step and govulncheck do not see. It fails on any finding, so the
-# result is the check itself rather than a second list of alerts.
+# Checks the lockfiles against the OSV database, which covers dev and consumer
+# trees that `pnpm audit --prod` skips. Pull requests run Google's differential
+# reusable workflow so newly disclosed advisories already on `main` do not
+# block unrelated PRs; `push` to `main` and the weekly schedule run the full
+# scan. SARIF upload stays disabled so alerts do not duplicate Dependabot's.
 
 on:
   push:
@@ -21,18 +23,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  osv-scanner:
+  scan-scheduled:
     name: OSV-Scanner
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
-        with:
-          scan-args: |-
-            --config=osv-scanner.toml
-            --lockfile=pnpm-lock.yaml
-            --lockfile=website/pnpm-lock.yaml
-            --lockfile=test/types/package-lock.json
+    if: ${{ github.event_name == 'push' || github.event_name == 'schedule' }}
+    # Requested by the upstream reusable workflow even with upload-sarif: false.
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b063649de1d90608953d3544d68935524358a428 # v2.8.1
+    with:
+      upload-sarif: false
+      scan-args: |-
+        --config=osv-scanner.toml
+        --lockfile=pnpm-lock.yaml
+        --lockfile=website/pnpm-lock.yaml
+        --lockfile=test/types/package-lock.json
+
+  scan-pr:
+    name: OSV-Scanner (PR diff)
+    if: ${{ github.event_name == 'pull_request' }}
+    # Requested by the upstream reusable workflow even with upload-sarif: false.
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@b063649de1d90608953d3544d68935524358a428 # v2.8.1
+    with:
+      upload-sarif: false
+      scan-args: |-
+        --config=osv-scanner.toml
+        --lockfile=pnpm-lock.yaml
+        --lockfile=website/pnpm-lock.yaml
+        --lockfile=test/types/package-lock.json
