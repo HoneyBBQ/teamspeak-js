@@ -1,6 +1,6 @@
 import { clientInternals, onSentLine } from "./client.js";
 import { asChannelID, NoDataError } from "@honeybbq/teamspeak";
-import { afterEach, describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { createSocket, type Socket } from "node:dgram";
 import {
   Client,
@@ -14,7 +14,12 @@ import {
 import { PacketType, type Packet } from "./transport/packet.js";
 import { sendClientInit } from "./handshake.js";
 import { parseCommand, withVoiceResponse } from "../core/internal.js";
-import { FakeSocket, completeCryptoInit, dummyPacket } from "./testing/fake-server.js";
+import {
+  type FakeSocket,
+  completeCryptoInit,
+  dummyPacket,
+  fakeSocketFactory,
+} from "./testing/fake-server.js";
 import {
   ClientStatus,
   type DisconnectedEvent,
@@ -254,6 +259,7 @@ describe("getChannelDescription", () => {
 
 const silentSockets: Socket[] = [];
 afterEach(() => {
+  onSentLine(undefined);
   for (const socket of silentSockets.splice(0)) socket.close();
 });
 
@@ -272,9 +278,11 @@ async function silentServerClient(options: ClientOptions = {}): Promise<Client> 
   });
 }
 
-async function until(condition: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !condition(); i++) await new Promise((r) => setTimeout(r, 5));
-  expect(condition()).toBe(true);
+/** Wait for the client's transport handler to open on a real loopback socket. */
+async function waitForOpen(client: Client): Promise<void> {
+  await vi.waitFor(() => expect(clientInternals(client).handler.isOpen).toBe(true), {
+    interval: 5,
+  });
 }
 
 /** Wait for every queued delivery to run. */
@@ -284,7 +292,7 @@ describe("connect()", () => {
   it("rejects with the server error instead of timing out", async () => {
     const client = await silentServerClient();
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
 
     // A handshake the server rejects before the welcome sequence completes.
     clientInternals(client).handler.onPacket?.(
@@ -299,7 +307,7 @@ describe("connect()", () => {
     const client = await silentServerClient();
     const controller = new AbortController();
     const connecting = client.connect({ signal: controller.signal });
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
 
     const reason = new Error("caller went away");
     controller.abort(reason);
@@ -307,8 +315,12 @@ describe("connect()", () => {
     await expect(connecting).rejects.toBe(reason);
     expect(client.status).toBe(ClientStatus.Disconnected);
 
-    const again = client.connect({ signal: AbortSignal.timeout(20) });
-    await expect(again).rejects.not.toThrow(/already/);
+    const second = new AbortController();
+    const again = client.connect({ signal: second.signal });
+    await waitForOpen(client);
+    const secondReason = new Error("second abort");
+    second.abort(secondReason);
+    await expect(again).rejects.toBe(secondReason);
   });
 
   it("rejects at once on a signal that has already aborted", async () => {
@@ -324,7 +336,7 @@ describe("connect()", () => {
   it("rejects when disconnect() is called during the handshake", async () => {
     const client = await silentServerClient();
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
 
     await client.disconnect();
 
@@ -334,13 +346,13 @@ describe("connect()", () => {
   it("resolves once the handshake completes", async () => {
     const client = await silentServerClient();
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
 
     clientInternals(client).markConnected();
 
     await expect(connecting).resolves.toBeUndefined();
     expect(client.status).toBe(ClientStatus.Connected);
-    await client.disconnect();
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 });
 
@@ -438,7 +450,7 @@ describe("being removed by the server", () => {
   async function connected(): Promise<Client> {
     const client = await silentServerClient();
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
     completeCryptoInit(clientInternals(client).crypt);
     clientInternals(client).clid = 5;
     clientInternals(client).markConnected();
@@ -567,7 +579,7 @@ describe("being removed by the server", () => {
       expect.objectContaining({ reason: Reason.KickChannel, reasonMessage: "out" }),
     ]);
     expect(client.status).toBe(ClientStatus.Connected);
-    await client.disconnect();
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 
   it("hears a deliberate disconnect as undefined", async () => {
@@ -584,7 +596,7 @@ describe("being removed by the server", () => {
   it("closes a connected session on error 3329 with the ServerError cause and does not reconnect", async () => {
     const client = await silentServerClient({ reconnect: {} });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
     completeCryptoInit(clientInternals(client).crypt);
     clientInternals(client).clid = 5;
     clientInternals(client).markConnected();
@@ -619,7 +631,7 @@ describe("setupstream", () => {
   }> {
     const client = await silentServerClient();
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
     completeCryptoInit(clientInternals(client).crypt);
     clientInternals(client).clid = 5;
     clientInternals(client).markConnected();
@@ -656,7 +668,10 @@ describe("setupstream", () => {
     try {
       const first = client.send(request, { timeoutMs: 1_000 });
       const second = client.send(request, { timeoutMs: 1_000 });
-      await until(() => sent.filter((l) => l.startsWith("setupstream")).length === 2);
+      await vi.waitFor(
+        () => expect(sent.filter((l) => l.startsWith("setupstream"))).toHaveLength(2),
+        { interval: 5 },
+      );
       const [a, b] = sent.map(returnCode);
 
       // The second command's announcement and error come first.
@@ -678,7 +693,7 @@ describe("setupstream", () => {
     const { client, sent, feed } = await streaming();
     try {
       const answered = client.send(request, { timeoutMs: 1_000 });
-      await until(() => sent.length === 1);
+      await vi.waitFor(() => expect(sent).toHaveLength(1), { interval: 5 });
       await feed(
         "notifystreamstarted id=F clid=9 name=same",
         `error id=0 msg=ok return_code=${returnCode(sent[0])}`,
@@ -696,7 +711,7 @@ describe("diagnostics channels", () => {
   it("traces a command by name, never with its parameters", async () => {
     const client = await silentServerClient();
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
     clientInternals(client).clid = 5;
     clientInternals(client).markConnected();
     await connecting;
@@ -816,7 +831,7 @@ describe("events()", () => {
   it("ends when the client disconnects", async () => {
     const client = await silentServerClient();
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
     clientInternals(client).clid = 5;
     clientInternals(client).markConnected();
     await connecting;
@@ -836,7 +851,7 @@ describe("events()", () => {
     const { getEventListeners } = await import("node:events");
     const client = await silentServerClient();
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
     clientInternals(client).clid = 5;
     clientInternals(client).markConnected();
     await connecting;
@@ -865,7 +880,7 @@ describe("secrets", () => {
       defaultChannelPassword: "channel-secret",
     });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
     clientInternals(client).crypt.setSharedSecret(
       new Uint8Array(10).fill(7),
       new Uint8Array(54).fill(9),
@@ -892,15 +907,15 @@ describe("before crypto init", () => {
     socket: FakeSocket;
     attempt: Promise<void>;
   }> {
-    let socket: FakeSocket | undefined;
+    const { socketFactory, nextSocket } = fakeSocketFactory();
     const client = new Client(generateIdentitySync(0), "127.0.0.1:9987", "Bot", {
-      socketFactory: () => (socket = new FakeSocket()),
+      socketFactory,
       ...(logger ? { logger } : {}),
     });
     const attempt = client.connect();
     attempt.catch(() => {});
-    await until(() => clientInternals(client).handler.isOpen);
-    return { client, socket: socket!, attempt };
+    const socket = await nextSocket(0);
+    return { client, socket, attempt };
   }
   const line = (text: string): Uint8Array => new TextEncoder().encode(text);
 
@@ -980,7 +995,7 @@ describe("the nickname a reconnect asks for", () => {
   it("asks for the name the client itself renamed to, once the server accepted it", async () => {
     const client = await silentServerClient();
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
     completeCryptoInit(clientInternals(client).crypt);
     clientInternals(client).clid = 5;
     clientInternals(client).markConnected();
@@ -991,14 +1006,14 @@ describe("the nickname a reconnect asks for", () => {
       const rc = (line: string | undefined): string => /return_code=(\d+)/.exec(line ?? "")![1]!;
 
       const refused = client.exec("clientupdate client_nickname=nope", { timeoutMs: 1_000 });
-      await until(() => sent.length === 1);
+      await vi.waitFor(() => expect(sent).toHaveLength(1), { interval: 5 });
       const rejection = expect(refused).rejects.toThrow();
       await feed(client, `error id=513 msg=nickname\\sis\\sinuse return_code=${rc(sent[0])}`);
       await rejection;
       expect(clientInitNickname(client)).toBe("Bot");
 
       const accepted = client.exec("clientupdate client_nickname=bob", { timeoutMs: 1_000 });
-      await until(() => sent.length === 2);
+      await vi.waitFor(() => expect(sent).toHaveLength(2), { interval: 5 });
       await feed(
         client,
         "notifyclientupdated clid=5 client_nickname=bob",
@@ -1060,7 +1075,7 @@ describe("voiceData and whisper options", () => {
     const { GroupWhisperScope, GroupWhisperType } = await import("./index.js");
     const client = await silentServerClient();
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
     completeCryptoInit(clientInternals(client).crypt);
     clientInternals(client).clid = 5;
     clientInternals(client).markConnected();
@@ -1088,9 +1103,9 @@ describe("voiceData and whisper options", () => {
 
 describe("Client.address and Client.remoteHost", () => {
   it("preserves original address and reports resolved remoteHost when connected, clearing on disconnect", async () => {
-    const socket = new FakeSocket();
+    const { socketFactory, nextSocket } = fakeSocketFactory();
     const client = new Client(generateIdentitySync(0), "voice.alias.invalid", "Bot", {
-      socketFactory: () => socket,
+      socketFactory,
       resolver: {
         resolve: async () => [{ addr: "127.0.0.1:9987", source: "SRV" }],
       },
@@ -1100,7 +1115,7 @@ describe("Client.address and Client.remoteHost", () => {
     expect(client.remoteHost).toBeUndefined();
 
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     // Still connecting, not connected yet.
     expect(client.address).toBe("voice.alias.invalid");
     expect(client.remoteHost).toBeUndefined();
@@ -1125,16 +1140,16 @@ describe("Client.address and Client.remoteHost", () => {
   });
 
   it("follows TSDNS / custom resolver hostname redirection", async () => {
-    const socket = new FakeSocket();
+    const { socketFactory, nextSocket } = fakeSocketFactory();
     const client = new Client(generateIdentitySync(0), "clan.example.com", "Bot", {
-      socketFactory: () => socket,
+      socketFactory,
       resolver: {
         resolve: async () => [{ addr: "localhost:10022", source: "TSDNS-SRV" }],
       },
     });
 
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    const socket = await nextSocket(0);
     completeCryptoInit(clientInternals(client).crypt);
     clientInternals(client).clid = 7;
     clientInternals(client).markConnected();
@@ -1151,9 +1166,9 @@ describe("Client.address and Client.remoteHost", () => {
   });
 
   it("normalizes bracketed IPv6 [::1]:9987 to bare ::1", async () => {
-    const socket = new FakeSocket();
+    const { socketFactory, nextSocket } = fakeSocketFactory();
     const client = new Client(generateIdentitySync(0), "[::1]:9987", "Bot", {
-      socketFactory: () => socket,
+      socketFactory,
       resolver: {
         resolve: async () => [{ addr: "[::1]:9987", source: "Direct" }],
       },
@@ -1163,7 +1178,7 @@ describe("Client.address and Client.remoteHost", () => {
     expect(client.remoteHost).toBeUndefined();
 
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     completeCryptoInit(clientInternals(client).crypt);
     clientInternals(client).clid = 8;
     clientInternals(client).markConnected();
@@ -1177,16 +1192,16 @@ describe("Client.address and Client.remoteHost", () => {
   });
 
   it("keeps remoteHost undefined when a connect attempt fails", async () => {
-    const socket = new FakeSocket();
+    const { socketFactory, nextSocket } = fakeSocketFactory();
     const client = new Client(generateIdentitySync(0), "127.0.0.1:9987", "Bot", {
-      socketFactory: () => socket,
+      socketFactory,
       resolver: {
         resolve: async () => [{ addr: "127.0.0.1:9987", source: "Direct" }],
       },
     });
 
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    const socket = await nextSocket(0);
     socket.close();
     await expect(connecting).rejects.toThrow();
     expect(client.remoteHost).toBeUndefined();
@@ -1209,7 +1224,9 @@ describe("Client.address and Client.remoteHost", () => {
           if (request.command === "customspec") {
             // Raw exec inside a withVoiceResponse middleware must NOT inherit the outer spec.
             const rawPromise = client.exec("whoami");
-            await until(() => sent.some((l) => l.startsWith("whoami ")));
+            await vi.waitFor(() => expect(sent.some((l) => l.startsWith("whoami "))).toBe(true), {
+              interval: 5,
+            });
             const rawLine = sent.find((l) => l.startsWith("whoami "))!;
             const rawRc = /return_code=(\S+)/.exec(rawLine)![1]!;
             await feed(`clid=1 client_id=1`, `error id=0 msg=ok return_code=${rawRc}`);
@@ -1222,7 +1239,7 @@ describe("Client.address and Client.remoteHost", () => {
       ],
     });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await waitForOpen(client);
     completeCryptoInit(clientInternals(client).crypt);
     clientInternals(client).clid = 5;
     clientInternals(client).markConnected();
@@ -1233,7 +1250,9 @@ describe("Client.address and Client.remoteHost", () => {
     try {
       const spec = { notifications: ["notifycustomanswer"] };
       const pending = client.send(withVoiceResponse({ command: "customspec" }, spec));
-      await until(() => sent.some((l) => l.startsWith("customspec ")));
+      await vi.waitFor(() => expect(sent.some((l) => l.startsWith("customspec "))).toBe(true), {
+        interval: 5,
+      });
       const rc = /return_code=(\S+)/.exec(sent.find((l) => l.startsWith("customspec "))!)![1]!;
       await feed(`notifycustomanswer value=42`, `error id=0 msg=ok return_code=${rc}`);
 

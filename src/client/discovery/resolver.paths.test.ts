@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as nodeNet from "node:net";
 import { createServer, type Server } from "node:net";
 import { Resolver, resolveNickname } from "./resolver.js";
+import { deferred } from "../testing/fake-server.js";
 import { ResolveSource } from "../types.js";
 
 // The resolver's SRV and TSDNS steps, end to end. SRV answers come from the
@@ -68,6 +69,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const server of servers.splice(0)) server.close();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -136,15 +138,22 @@ describe("Resolver", () => {
 
   it("keeps an answer for ten minutes", async () => {
     await tsdnsAt("example.com:41144", "5.6.7.8:9000");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const now = Date.now();
     const resolver = new Resolver();
 
     const first = await resolver.resolve("voice.example.com");
     const lookups = dns.srvLookups.length;
-    const again = await resolver.resolve("voice.example.com");
+    expect(first[0]?.expiry?.getTime()).toBe(now + 10 * 60 * 1000);
 
+    vi.advanceTimersByTime(10 * 60 * 1000);
+    const again = await resolver.resolve("voice.example.com");
     expect(again).toEqual(first);
     expect(dns.srvLookups.length).toBe(lookups);
-    expect(first[0]?.expiry?.getTime()).toBeGreaterThan(Date.now() + 9 * 60 * 1000);
+
+    vi.advanceTimersByTime(1);
+    await resolver.resolve("voice.example.com");
+    expect(dns.srvLookups.length).toBeGreaterThan(lookups);
   });
 });
 
@@ -208,11 +217,18 @@ describe("Resolver with a custom resolveSrv", () => {
   });
 
   it("cannot hold resolution up when it ignores the signal", async () => {
-    const resolver = new Resolver({ resolveSrv: () => new Promise(() => {}) });
+    const entered = deferred();
+    const resolver = new Resolver({
+      resolveSrv: () => {
+        entered.resolve();
+        return new Promise(() => {});
+      },
+    });
     const controller = new AbortController();
     const reason = new Error("stop");
     const pending = resolver.resolve("example.com", { signal: controller.signal });
-    setTimeout(() => controller.abort(reason), 10);
+    await entered.promise;
+    controller.abort(reason);
     await expect(pending).rejects.toBe(reason);
   });
 });

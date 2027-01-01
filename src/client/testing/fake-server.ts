@@ -19,16 +19,35 @@ export function prng(seed: number): () => number {
   };
 }
 
+/** A Promise paired with its resolver, for deterministic test gates. */
+export interface Deferred<T = void> {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T | PromiseLike<T>) => void;
+}
+
+/** Create a deterministic test gate without polling or wall-clock sleeps. */
+export function deferred<T = void>(): Deferred<T> {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
 /** A UDP socket stand-in: records what the client sends, and delivers what the test injects. */
 export class FakeSocket implements DatagramSocket {
   readonly sent: Uint8Array[] = [];
   closed = false;
+  #connected = deferred();
+  /** Resolves once `connect()` has handed the open socket to the handler. */
+  readonly connected: Promise<void> = this.#connected.promise;
   #message: Array<(message: Uint8Array) => void> = [];
   #error: Array<(error: Error) => void> = [];
   #close: Array<() => void> = [];
 
   connect(_port: number, _address: string, callback: () => void): void {
     callback();
+    this.#connected.resolve();
   }
 
   send(data: Uint8Array, callback: (error: Error | null) => void): void {
@@ -67,6 +86,47 @@ export class FakeSocket implements DatagramSocket {
     const buffer = Buffer.from(data);
     for (const listener of this.#message) listener(buffer);
   }
+}
+
+/**
+ * A `socketFactory` that records each `FakeSocket` it creates and lets tests
+ * deterministically await the `index`-th socket opening without polling or
+ * touching fake timers.
+ */
+export function fakeSocketFactory<T extends FakeSocket = FakeSocket>(
+  create?: () => T,
+): {
+  readonly sockets: T[];
+  readonly socketFactory: () => T;
+  readonly nextSocket: (index?: number) => Promise<T>;
+} {
+  const make = create ?? (() => new FakeSocket() as T);
+  const sockets: T[] = [];
+  const waiters = new Map<number, Deferred<T>>();
+  const socketFactory = (): T => {
+    const socket = make();
+    const index = sockets.push(socket) - 1;
+    waiters.get(index)?.resolve(socket);
+    waiters.delete(index);
+    return socket;
+  };
+  const nextSocket = async (index = 0): Promise<T> => {
+    let socket = sockets[index];
+    if (!socket) {
+      let gate = waiters.get(index);
+      if (!gate) {
+        gate = deferred<T>();
+        waiters.set(index, gate);
+      }
+      socket = await gate.promise;
+    }
+    await socket.connected;
+    // Let PacketHandler.connect()'s continuation (such as advancing the
+    // attempt's trace phase from Open to Handshake) run before returning.
+    await Promise.resolve();
+    return socket;
+  };
+  return { sockets, socketFactory, nextSocket };
 }
 
 /** The 3-byte header of a server-to-client packet. */

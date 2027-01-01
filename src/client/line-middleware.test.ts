@@ -9,9 +9,11 @@ import { withVoiceResponse } from "../core/internal.js";
 import type { ResponseSpec } from "../core/internal.js";
 import { PacketType, type Packet } from "./transport/packet.js";
 import {
-  FakeSocket,
+  type FakeSocket,
   completeCryptoInit,
+  deferred,
   dummyPacket,
+  fakeSocketFactory,
   sessionPacket,
 } from "./testing/fake-server.js";
 import type { ClientOptions } from "./types.js";
@@ -20,29 +22,28 @@ const identity = generateIdentitySync(0);
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 const line = (text: string): Uint8Array => new TextEncoder().encode(text);
 
-async function until(condition: () => boolean): Promise<void> {
-  for (let i = 0; i < 400 && !condition(); i++) await new Promise((r) => setTimeout(r, 2));
-  expect(condition()).toBe(true);
-}
-
-afterEach(() => onSentLine(undefined));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  onSentLine(undefined);
+});
 
 /** A client that has completed a handshake against a socket that answers nothing. */
 async function connected(
   options: ClientOptions = {},
 ): Promise<{ client: Client; socket: FakeSocket }> {
-  let socket: FakeSocket | undefined;
+  const { socketFactory, nextSocket } = fakeSocketFactory();
   const client = new Client(identity, "127.0.0.1:9987", "Bot", {
-    socketFactory: () => (socket = new FakeSocket()),
+    socketFactory,
     ...options,
   });
   const connecting = client.connect();
-  await until(() => clientInternals(client).handler.isOpen);
+  const socket = await nextSocket(0);
   completeCryptoInit(clientInternals(client).crypt);
   clientInternals(client).clid = 5;
   clientInternals(client).markConnected();
   await connecting;
-  return { client, socket: socket! };
+  return { client, socket };
 }
 
 function packet(text: string): Packet {
@@ -210,12 +211,18 @@ describe("line middleware", () => {
   it("bounds the whole chain, a middleware's wait included, by the timeout", async () => {
     const hung: LineMiddleware = () => () => new Promise(() => {});
     const { client } = await connected({ lineMiddleware: [hung] });
-    const started = Date.now();
-    await expect(client.exec("whoami", { timeoutMs: 30 })).rejects.toBeInstanceOf(
-      CommandTimeoutError,
-    );
-    expect(Date.now() - started).toBeLessThan(500);
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let rejected = false;
+    const pending = client.exec("whoami", { timeoutMs: 30 });
+    const assertion = expect(pending).rejects.toBeInstanceOf(CommandTimeoutError);
+    void pending.catch(() => {
+      rejected = true;
+    });
+    await vi.advanceTimersByTimeAsync(29);
+    expect(rejected).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await assertion;
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 
   it("aborts the signal a middleware is given on the caller's signal and the timeout", async () => {
@@ -225,6 +232,7 @@ describe("line middleware", () => {
       return new Promise(() => {});
     };
     const { client } = await connected({ lineMiddleware: [holding] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const reason = new Error("stop");
     const caller = new AbortController();
     const byCaller = expect(client.exec("whoami", { signal: caller.signal })).rejects.toBe(reason);
@@ -234,11 +242,13 @@ describe("line middleware", () => {
     await settle();
     caller.abort(reason);
     await byCaller;
+    expect(signals[1]!.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(20);
     await byTimeout;
     expect(signals.map((s) => s.aborted)).toEqual([true, true]);
     expect(signals[0]!.reason).toBe(reason);
     expect(signals[1]!.reason).toBeInstanceOf(CommandTimeoutError);
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 
   it("registers a return code for each call of next, and fires onSent once", async () => {
@@ -303,6 +313,7 @@ describe("a command refused as flooding", () => {
   // command. The client reports it as any server error and sends nothing more.
   it("rejects as the server's error, and is not sent again", async () => {
     const { client } = await connected();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
     const sent = wire();
     const result = client.exec("whoami");
     const failed = expect(result).rejects.toSatisfy(
@@ -311,9 +322,9 @@ describe("a command refused as flooding", () => {
     await settle();
     answer(client, sent[0]!, "524", " extra_msg=retry\\sin\\s200ms");
     await failed;
-    await new Promise((r) => setTimeout(r, 450));
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(sent).toHaveLength(1);
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 });
 
@@ -339,17 +350,17 @@ describe("the connection's own lines", () => {
     options: ClientOptions,
     initserver: string,
   ): Promise<{ client: Client; socket: FakeSocket; connecting: Promise<void> }> {
-    let socket: FakeSocket | undefined;
+    const { socketFactory, nextSocket } = fakeSocketFactory();
     const client = new Client(identity, "127.0.0.1:9987", "Bot", {
-      socketFactory: () => (socket = new FakeSocket()),
+      socketFactory,
       ...options,
     });
     const connecting = client.connect();
     connecting.catch(() => {});
-    await until(() => socket !== undefined && clientInternals(client).handler.isOpen);
-    deliverInitIV(client, socket!);
-    deliverSession(client, socket!, initserver);
-    return { client, socket: socket!, connecting };
+    const socket = await nextSocket(0);
+    deliverInitIV(client, socket);
+    deliverSession(client, socket, initserver);
+    return { client, socket, connecting };
   }
 
   it("keeps the handshake's clientinit out of the middleware, and sends nothing else after initserver", async () => {
@@ -377,7 +388,7 @@ describe("the connection's own lines", () => {
     );
     await connecting;
     deliverSession(client, socket, "notifyconnectioninforequest");
-    await until(() => seen.length > 0);
+    await vi.waitFor(() => expect(seen).toHaveLength(1), { interval: 5 });
     expect(seen[0]!.name).toBe("setconnectioninfo");
     await client.disconnect({ signal: AbortSignal.timeout(1) });
   });
@@ -392,7 +403,6 @@ describe("the connection's own lines", () => {
       await expect(connecting).rejects.toBeInstanceOf(HandshakeError);
       expect(client.status).toBe("disconnected");
     }
-    vi.restoreAllMocks();
   });
 });
 
@@ -436,8 +446,13 @@ describe("withVoiceResponse in Client.send", () => {
   });
 
   it("preserves the captured ResponseSpec when commandMiddleware shallow-clones request and options asynchronously", async () => {
+    const entered = [deferred(), deferred()];
+    const release = [deferred(), deferred()];
+    let calls = 0;
     const cloningCmdMiddleware: CommandMiddleware = (next) => async (req, opts) => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      const idx = calls++;
+      entered[idx]!.resolve();
+      await release[idx]!.promise;
       return next({ ...req }, { ...opts });
     };
     const cloningLineMiddleware: LineMiddleware = (next) => (l, o) =>
@@ -461,7 +476,11 @@ describe("withVoiceResponse in Client.send", () => {
     // keeps its own captured ResponseSpec without cross-talk.
     const pendingA = client.send(withVoiceResponse({ command: "custom_alpha" }, specA));
     const pendingB = client.send(withVoiceResponse({ command: "custom_beta" }, specB));
-    await until(() => sent.length === 2);
+    await Promise.all(entered.map((g) => g.promise));
+    // Resume B before A so the two calls genuinely interleave.
+    release[1]!.resolve();
+    release[0]!.resolve();
+    await vi.waitFor(() => expect(sent).toHaveLength(2), { interval: 5 });
 
     const rcA = /return_code=(\d+)/.exec(sent.find((s) => s.startsWith("custom_alpha"))!)![1]!;
     const rcB = /return_code=(\d+)/.exec(sent.find((s) => s.startsWith("custom_beta"))!)![1]!;
@@ -489,7 +508,7 @@ describe("withVoiceResponse in Client.send", () => {
 
     const outerSpec: ResponseSpec = { notifications: ["notify_outer_only"] };
     const outerPending = client.send(withVoiceResponse({ command: "custom_outer" }, outerSpec));
-    await until(() => sent.length === 2);
+    await vi.waitFor(() => expect(sent).toHaveLength(2), { interval: 5 });
 
     // Answer the inner command first: notify_outer_only must NOT be attributed to custom_inner.
     const innerLine = sent.find((s) => s.startsWith("custom_inner"))!;

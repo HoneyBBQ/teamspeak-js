@@ -4,16 +4,20 @@
  * caller cancels, and refuses a level beyond the cap.
  */
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client, clientInternals } from "./client.js";
 import { generateIdentitySync } from "./crypto/identity.js";
 import { MAX_RSA_CHALLENGE_LEVEL } from "./crypto/crypt.js";
 import { PuzzleTooHardError } from "./errors.js";
 import { puzzleOf } from "./handshake/crypt-handshake.js";
-import { FakeSocket, init1Packet } from "./testing/fake-server.js";
+import { type FakeSocket, fakeSocketFactory, init1Packet } from "./testing/fake-server.js";
 
 const identity = generateIdentitySync(0);
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 async function startedClient(): Promise<{
   client: Client;
@@ -21,16 +25,13 @@ async function startedClient(): Promise<{
   connecting: Promise<void>;
   controller: AbortController;
 }> {
-  let socket: FakeSocket | undefined;
-  const client = new Client(identity, "127.0.0.1:9987", "Bot", {
-    socketFactory: () => (socket = new FakeSocket()),
-  });
+  const { socketFactory, nextSocket } = fakeSocketFactory();
+  const client = new Client(identity, "127.0.0.1:9987", "Bot", { socketFactory });
   const controller = new AbortController();
   const connecting = client.connect({ signal: controller.signal });
   connecting.catch(() => {});
-  // oxlint-disable-next-line no-unmodified-loop-condition -- the socket factory assigns it
-  for (let i = 0; i < 100 && socket === undefined; i++) await settle();
-  return { client, socket: socket!, connecting, controller };
+  const socket = await nextSocket(0);
+  return { client, socket, connecting, controller };
 }
 
 /** The server's puzzle step: a full-size modulus and `level` squarings to do. */
@@ -47,6 +48,7 @@ function puzzleStep(level: number): Uint8Array {
 describe("the Init1 puzzle in a connect", () => {
   it("answers the level a flooded server asks for, with the loop running meanwhile", async () => {
     const { client, socket } = await startedClient();
+    const solveSpy = vi.spyOn(clientInternals(client).crypt, "solveRsaChallenge");
     const before = socket.sent.length;
     socket.deliver(puzzleStep(1_000_000));
     // The answer is not there at once: the solve is yielding.
@@ -54,10 +56,11 @@ describe("the Init1 puzzle in a connect", () => {
 
     let ticks = 0;
     const timer = setInterval(() => ticks++, 5);
-    // The answer is the packet that records the puzzle; the handshake's resends
-    // of the previous step may go out meanwhile and are not it.
-    while (puzzleOf(clientInternals(client).crypt).level === 0) await settle();
-    clearInterval(timer);
+    try {
+      await (solveSpy.mock.results[0]!.value as Promise<Uint8Array>);
+    } finally {
+      clearInterval(timer);
+    }
     await settle();
     expect(socket.sent.slice(before).some((p) => Buffer.from(p).includes("clientinitiv"))).toBe(
       true,
@@ -66,11 +69,12 @@ describe("the Init1 puzzle in a connect", () => {
     expect(puzzleOf(clientInternals(client).crypt).durationMs).toBeGreaterThan(0);
     // 1,000,000 squarings is some 300 ms here; a blocked loop would tick once.
     expect(ticks).toBeGreaterThan(2);
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 
   it("stops solving when the caller cancels, and rejects with the caller's reason", async () => {
     const { client, socket, connecting, controller } = await startedClient();
+    const solveSpy = vi.spyOn(clientInternals(client).crypt, "solveRsaChallenge");
     const before = socket.sent.length;
     socket.deliver(puzzleStep(MAX_RSA_CHALLENGE_LEVEL));
     await settle();
@@ -80,10 +84,11 @@ describe("the Init1 puzzle in a connect", () => {
     const cancelledAt = performance.now();
     controller.abort(reason);
     await expect(connecting).rejects.toBe(reason);
+    // Wait for the in-flight solve itself to exit on its next slice check.
+    await expect(solveSpy.mock.results[0]!.value as Promise<Uint8Array>).rejects.toBeDefined();
     expect(performance.now() - cancelledAt).toBeLessThan(250);
 
-    // The abandoned solve answers nothing, then or later.
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await settle();
     expect(socket.sent.length - before).toBe(0);
     expect(client.status).toBe("disconnected");
   });
@@ -101,17 +106,20 @@ describe("the Init1 puzzle in a connect", () => {
 
   it("ignores another challenge, and the same one again, while it is solving", async () => {
     const { client, socket } = await startedClient();
+    const solveSpy = vi.spyOn(clientInternals(client).crypt, "solveRsaChallenge");
     const before = socket.sent.length;
     socket.deliver(puzzleStep(300_000));
     socket.deliver(puzzleStep(300_000));
     socket.deliver(puzzleStep(300_001));
-    while (puzzleOf(clientInternals(client).crypt).level === 0) await settle();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(solveSpy).toHaveBeenCalledTimes(1);
+    await (solveSpy.mock.results[0]!.value as Promise<Uint8Array>);
+    await settle();
     // One answer: a clientinitiv, whatever else the handshake resent.
     const answers = socket.sent
       .slice(before)
       .filter((p) => Buffer.from(p).includes("clientinitiv"));
     expect(answers.length).toBe(1);
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
+    expect(puzzleOf(clientInternals(client).crypt).level).toBe(300_000);
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 });

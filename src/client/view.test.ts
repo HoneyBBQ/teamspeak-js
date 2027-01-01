@@ -3,7 +3,12 @@ import * as fc from "fast-check";
 import { randomBytes } from "node:crypto";
 import { Client, clientInternals } from "./client.js";
 import { generateIdentitySync } from "./crypto/identity.js";
-import { FakeSocket, dummyPacket, sessionPacket } from "./testing/fake-server.js";
+import {
+  type FakeSocket,
+  dummyPacket,
+  fakeSocketFactory,
+  sessionPacket,
+} from "./testing/fake-server.js";
 import {
   ts3Events,
   ts3SelfID,
@@ -37,20 +42,14 @@ const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolv
 const line = (text: string): Uint8Array => new TextEncoder().encode(text);
 const cid = (n: number): ReturnType<typeof asChannelID> => asChannelID(BigInt(n));
 
-async function until(condition: () => boolean): Promise<void> {
-  for (let i = 0; i < 400 && !condition(); i++) await new Promise((r) => setTimeout(r, 2));
-  expect(condition()).toBe(true);
-}
+const socketWaiters = new WeakMap<FakeSocket[], (index?: number) => Promise<FakeSocket>>();
 
 /** A client over fake sockets, one per connection attempt. */
 function makeClient(options: ClientOptions = {}): { client: Client; sockets: FakeSocket[] } {
-  const sockets: FakeSocket[] = [];
+  const { sockets, socketFactory, nextSocket } = fakeSocketFactory();
+  socketWaiters.set(sockets, nextSocket);
   const client = new Client(identity, "127.0.0.1:9987", "watcher", {
-    socketFactory: () => {
-      const socket = new FakeSocket();
-      sockets.push(socket);
-      return socket;
-    },
+    socketFactory,
     ...options,
   });
   return { client, sockets };
@@ -92,8 +91,7 @@ async function open(
 ): Promise<{ connecting: Promise<void> }> {
   const connecting = client.connect();
   connecting.catch(() => {});
-  await until(() => sockets[index] !== undefined && clientInternals(client).handler.isOpen);
-  const socket = sockets[index]!;
+  const socket = await socketWaiters.get(sockets)!(index);
   const text = `clientinitiv alpha=${randomBytes(10).toString("base64")} beta=${randomBytes(10).toString("base64")} omega=${identity.publicKey()}`;
   socket.deliver(dummyPacket(clientInternals(client).crypt, 2, 0x20, nextId(socket), line(text)));
   return { connecting };
@@ -919,7 +917,7 @@ describe.each(["ts3", "ts6"] as const)("the groups and server of a %s view", (fa
     await settle();
     const sent = socket.sent.length;
     const asked = listServerGroups(client, { timeoutMs: 2_000 });
-    await until(() => socket.sent.length > sent);
+    await vi.waitFor(() => expect(socket.sent.length).toBeGreaterThan(sent), { interval: 5 });
     send(client, socket, groups.serverGroupsBig);
     for (let rc = 1; rc < 40; rc++) send(client, socket, `error id=0 msg=ok return_code=${rc}`);
     const answer = await asked;
@@ -932,7 +930,7 @@ describe.each(["ts3", "ts6"] as const)("the groups and server of a %s view", (fa
     const { client, socket } = await started();
     const sent = socket.sent.length;
     const asked = getServerVariables(client, { timeoutMs: 2_000 });
-    await until(() => socket.sent.length > sent);
+    await vi.waitFor(() => expect(socket.sent.length).toBeGreaterThan(sent), { interval: 5 });
     const row = encoded(vars);
     send(client, socket, `notifyserverupdated ${row}`);
     for (let rc = 1; rc < 40; rc++) send(client, socket, `error id=0 msg=ok return_code=${rc}`);

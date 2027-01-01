@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer as createHttpServer } from "node:http";
-import { createServer, type Server, type Socket } from "node:net";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
 import {
   MAX_DISCOVERY_RESPONSE,
   Resolver,
@@ -12,6 +12,7 @@ import {
 
 import { TeamspeakError } from "@honeybbq/teamspeak";
 import { InvalidAddressError } from "../errors.js";
+import { deferred } from "../testing/fake-server.js";
 import { ResolveSource } from "../types.js";
 
 // The machine's resolver may take seconds to say a made-up name has no SRV
@@ -22,7 +23,10 @@ vi.mock("node:dns/promises", () => ({
     Promise.reject(Object.assign(new Error("no SRV record"), { code: "ENOTFOUND" })),
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("Resolver", () => {
   it("does not send a dot-less name to the nickname service unless asked", async () => {
@@ -119,8 +123,19 @@ describe("discovery reads", () => {
       socket.on("error", () => {});
       socket.write(answer);
       if (!flood) return;
-      const timer = setInterval(() => socket.write(flood), 1);
-      socket.on("close", () => clearInterval(timer));
+      let timer: ReturnType<typeof setImmediate> | undefined;
+      const pump = (): void => {
+        if (socket.destroyed) return;
+        if (socket.write(flood)) {
+          timer = setImmediate(pump);
+        } else {
+          socket.once("drain", pump);
+        }
+      };
+      timer = setImmediate(pump);
+      socket.on("close", () => {
+        if (timer !== undefined) clearImmediate(timer);
+      });
     });
     servers.push(server);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -181,44 +196,56 @@ describe("discovery reads", () => {
   });
 
   it("rejects with a TeamspeakError when no answer comes in time", async () => {
-    vi.useFakeTimers();
-    try {
-      const addr = await serving(() => {});
-      const pending = lookupTSDNS(addr, "ts.example");
-      const settled = expect(pending).rejects.toBeInstanceOf(TeamspeakError);
-      await vi.advanceTimersByTimeAsync(3_000);
-      await settled;
-    } finally {
-      vi.useRealTimers();
-    }
+    const addr = await serving(() => {});
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const pending = lookupTSDNS(addr, "ts.example");
+    const settled = expect(pending).rejects.toBeInstanceOf(TeamspeakError);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await settled;
   });
 
   it("rejects without connecting when the signal is already aborted", async () => {
     let connections = 0;
     const addr = await serving(() => {});
-    servers[servers.length - 1]!.on("connection", () => connections++);
+    const server = servers[servers.length - 1]!;
+    server.on("connection", () => connections++);
     const reason = new Error("stop");
     await expect(
       lookupTSDNS(addr, "ts.example", { signal: AbortSignal.abort(reason) }),
     ).rejects.toBe(reason);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(connections).toBe(0);
+    // Open a sentinel loopback connection to drain the accept queue; only it should arrive.
+    const { port } = server.address() as { port: number };
+    const seen = deferred();
+    server.once("connection", (socket) => {
+      socket.destroy();
+      seen.resolve();
+    });
+    const probe = createConnection({ host: "127.0.0.1", port });
+    probe.on("error", () => {});
+    try {
+      await seen.promise;
+    } finally {
+      probe.destroy();
+    }
+    expect(connections).toBe(1);
   });
 
   it("rejects with the signal's reason when aborted mid-query", async () => {
-    const addr = await serving(() => {});
+    const queryReceived = deferred();
+    const addr = await serving(() => queryReceived.resolve());
     const controller = new AbortController();
     const reason = new Error("stop");
     const pending = lookupTSDNS(addr, "ts.example", { signal: controller.signal });
-    setTimeout(() => controller.abort(reason), 30);
+    await queryReceived.promise;
+    controller.abort(reason);
     await expect(pending).rejects.toBe(reason);
   });
 
   it(`rejects a TSDNS server that sends ${MAX_DISCOVERY_RESPONSE} bytes without a line`, async () => {
-    const started = Date.now();
     const addr = await tsdns("", "x".repeat(1024));
+    // Freeze setTimeout so the rejection can only come from the byte cap, not the 3 s timeout.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await expect(lookupTSDNS(addr, "ts.example")).rejects.toBeInstanceOf(TeamspeakError);
-    expect(Date.now() - started).toBeLessThan(2_000);
   });
 
   it(`reads at most ${MAX_DISCOVERY_RESPONSE} bytes of the nickname service's answer`, async () => {
