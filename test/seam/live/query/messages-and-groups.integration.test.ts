@@ -33,15 +33,15 @@ import {
   type ChannelID,
   type ClientDBID,
   type ServerGroupID,
-  type TextMessageEvent,
 } from "@honeybbq/teamspeak";
-import { Client } from "@honeybbq/teamspeak/client";
+import { Client, type ViewReadyEvent } from "@honeybbq/teamspeak/client";
 import { generateIdentitySync } from "@honeybbq/teamspeak/client";
 import { subscribeAllChannels, unsubscribeAllChannels } from "@honeybbq/teamspeak/client";
 import type { QueryClient } from "@honeybbq/teamspeak/query";
 import {
   CONNECT_TIMEOUT_MS,
   DEFAULT_CHANNEL,
+  EVENT_TIMEOUT_MS,
   KINDS,
   LOGIN_NAME,
   LOGIN_PASSWORD,
@@ -49,6 +49,7 @@ import {
   SERVER_PASSWORD,
   SKIP,
   VOICE_ADDR,
+  nextEvent,
   pauseAfterSshTests,
   stamp,
   withTimeout,
@@ -86,21 +87,14 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
     describe.each(KINDS)("over %s", (kind: Kind) => {
       const admin = (): QueryClient => session.clients.get(kind)!;
 
-      function nextMessage(match: (event: TextMessageEvent) => boolean): Promise<TextMessageEvent> {
-        return withTimeout(
-          new Promise<TextMessageEvent>((resolve) => {
-            const off = listener.on("textMessage", (event) => {
-              if (!match(event)) return;
-              off();
-              resolve(event);
-            });
-          }),
-        );
-      }
-
       it("sends a server message and a global message that a connected client receives", async () => {
         const server = `server-${stamp("m")}`;
-        const seenServer = nextMessage((e) => e.message === server);
+        const seenServer = nextEvent(
+          listener,
+          "textMessage",
+          (e) => e.message === server,
+          EVENT_TIMEOUT_MS,
+        );
         await sendServerMessage(admin(), server);
         expect(await seenServer).toMatchObject({
           message: server,
@@ -108,21 +102,23 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
         });
 
         const global = `global-${stamp("m")}`;
-        const seenGlobal = nextMessage((e) => e.message === global);
+        const seenGlobal = nextEvent(
+          listener,
+          "textMessage",
+          (e) => e.message === global,
+          EVENT_TIMEOUT_MS,
+        );
         await sendGlobalMessage(admin(), global);
         expect(await seenGlobal).toMatchObject({ message: global });
       }, 60_000);
 
       it("pokes a connected client", async () => {
         const text = `poke-${stamp("p")}`;
-        const poked = withTimeout(
-          new Promise<{ message: string; invokerID: bigint | number }>((resolve) => {
-            const off = listener.on("poked", (event) => {
-              if (event.message !== text) return;
-              off();
-              resolve(event);
-            });
-          }),
+        const poked = nextEvent(
+          listener,
+          "poked",
+          (event) => event.message === text,
+          EVENT_TIMEOUT_MS,
         );
         await pokeClient(admin(), listener.clientID, text);
         expect(await poked).toMatchObject({ message: text });
@@ -185,17 +181,21 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
         serverPassword: SERVER_PASSWORD,
         defaultChannel: DEFAULT_CHANNEL,
       });
-      const ready = withTimeout(
-        new Promise<{ revision: number }>((resolve) => client.on("viewReady", resolve)),
-        20_000,
-      );
+      let offReady: (() => void) | undefined;
+      const ready = new Promise<ViewReadyEvent>((resolve) => {
+        offReady = client.on("viewReady", (event) => {
+          offReady?.();
+          resolve(event);
+        });
+      });
       try {
         await client.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
-        const event = await ready;
+        const event = await withTimeout(ready, 20_000);
         expect(event.revision).toBeGreaterThan(0);
         expect(client.view.status).toBe("live");
         expect(client.view.revision).toBeGreaterThanOrEqual(event.revision);
       } finally {
+        offReady?.();
         await client.disconnect().catch(() => {});
       }
     }, 60_000);

@@ -1,5 +1,5 @@
 import { Duplex } from "node:stream";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, sshQuery, tcpQuery, webQuery } from "./index.js";
 import type {
   QueryClientOptions,
@@ -29,6 +29,18 @@ import {
 } from "@honeybbq/teamspeak";
 import { GuestAccessError, MissingDependencyError, QueryAuthError } from "./errors.js";
 import { defaultQueryShouldRetry } from "./reconnect.js";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function deferred<T = void>(): { readonly promise: Promise<T>; resolve(value: T): void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
 
 /** A transport that records what is sent and lets the test answer. */
 class FakeTransport implements QueryTransport {
@@ -99,7 +111,7 @@ function tcpClientOn(
               // A server answers `quit` by closing the connection.
               if (text === "quit") {
                 fake.closed = true;
-                setImmediate(() => stream.destroy());
+                queueMicrotask(() => stream.destroy());
               }
             }
             callback();
@@ -167,14 +179,32 @@ async function connected(options: Partial<QueryClientOptions> = {}): Promise<{
  * A byte stream a transport reads and writes, with nothing on the other end.
  * `TcpConnector` and an SSH shell both hand one back.
  */
-function fakeStream(): Duplex & SshChannel & { feed(text: string): void } {
+function fakeStream(): Duplex &
+  SshChannel & {
+    feed(text: string): void;
+    writes: string[];
+    sentCount(n: number): Promise<void>;
+  } {
+  const writes: string[] = [];
+  const waiters: Array<() => void> = [];
   const stream = new Duplex({
     read() {},
-    write(_chunk, _encoding, callback) {
+    write(chunk, _encoding, callback) {
+      writes.push(Buffer.from(chunk).toString());
+      for (const wake of waiters.splice(0)) wake();
       callback();
     },
-  }) as Duplex & SshChannel & { feed(text: string): void };
+  }) as Duplex &
+    SshChannel & {
+      feed(text: string): void;
+      writes: string[];
+      sentCount(n: number): Promise<void>;
+    };
+  stream.writes = writes;
   stream.feed = (text) => stream.emit("data", Buffer.from(text));
+  stream.sentCount = async (n: number): Promise<void> => {
+    while (writes.length < n) await new Promise<void>((r) => waiters.push(r));
+  };
   return stream;
 }
 
@@ -211,15 +241,6 @@ function fakeSsh(channel: SshChannel, opened: string[]): SshClient {
       return this;
     },
   };
-}
-
-/** Poll until `done`, which a reconnection needs: its delay is its own. */
-async function waitFor(done: () => boolean, timeoutMs = 2_000): Promise<void> {
-  const until = Date.now() + timeoutMs;
-  while (!done()) {
-    if (Date.now() > until) throw new Error("condition not met in time");
-    await new Promise((r) => setTimeout(r, 5));
-  }
 }
 
 describe("QueryClient options", () => {
@@ -592,9 +613,12 @@ describe("QueryClient commands", () => {
   // command's.
   it("discards the answer of a command that gave up waiting", async () => {
     const { client, transport, baseline } = await connected();
+    vi.useFakeTimers();
 
-    const slow = client.exec("slow", { timeoutMs: 10 });
-    await expect(slow).rejects.toBeInstanceOf(CommandTimeoutError);
+    const slow = client.exec("slow", { timeoutMs: 10 }).catch((error: unknown) => error);
+    await transport.sentCount(baseline + 1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await slow).toBeInstanceOf(CommandTimeoutError);
 
     const next = client.exec("next");
     await transport.sentCount(baseline + 2);
@@ -698,6 +722,11 @@ describe("QueryClient commands", () => {
   });
 
   it("does not take the late answer of a slow send for the next command's", async () => {
+    vi.useFakeTimers();
+    const slowStarted = deferred();
+    const releaseSlow = deferred();
+    const slowFinished = deferred();
+    const nextSent = deferred();
     // A transport whose send carries the whole round trip.
     class SlowTransport extends FakeTransport {
       override async send(line: string): Promise<void> {
@@ -711,24 +740,35 @@ describe("QueryClient commands", () => {
           return;
         }
         if (line === "slow") {
-          await new Promise((r) => setTimeout(r, 30));
+          slowStarted.resolve();
+          await releaseSlow.promise;
           this.receive("late=1", "error id=0 msg=ok");
+          slowFinished.resolve();
+          return;
         }
+        if (line === "next") nextSent.resolve();
       }
     }
     const transport = new SlowTransport();
     const client = clientOn(transport);
     await client.connect();
 
-    await expect(client.exec("slow", { timeoutMs: 5 })).rejects.toBeInstanceOf(CommandTimeoutError);
+    const slow = client.exec("slow", { timeoutMs: 5 }).catch((error: unknown) => error);
+    await slowStarted.promise;
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await slow).toBeInstanceOf(CommandTimeoutError);
+
     const next = client.exec("next");
-    await new Promise((r) => setTimeout(r, 50));
+    await nextSent.promise;
+    releaseSlow.resolve();
+    await slowFinished.promise;
     transport.receive("mine=1", "error id=0 msg=ok");
 
     expect(await next).toEqual([{ mine: "1" }]);
   });
 
   it("rejects with the transport's error when a send fails, and expects no answer", async () => {
+    const nextSent = deferred();
     class FailingTransport extends FakeTransport {
       fail = true;
       override async send(line: string): Promise<void> {
@@ -745,6 +785,7 @@ describe("QueryClient commands", () => {
           this.fail = false;
           throw new Error("http 502");
         }
+        if (line === "b") nextSent.resolve();
       }
     }
     const transport = new FailingTransport();
@@ -753,7 +794,7 @@ describe("QueryClient commands", () => {
 
     await expect(client.exec("a")).rejects.toThrow("http 502");
     const next = client.exec("b");
-    await new Promise((r) => setTimeout(r, 10));
+    await nextSent.promise;
     transport.receive("ok=1", "error id=0 msg=ok");
     expect(await next).toEqual([{ ok: "1" }]);
   });
@@ -789,19 +830,15 @@ describe("QueryClient flood refusals", () => {
   it("rejects with the server's error and sends nothing more", async () => {
     const { client, transport, baseline } = await connected();
     vi.useFakeTimers();
-    try {
-      const failure = client.exec("whoami").catch((error: unknown) => error);
-      await transport.sentCount(baseline + 1);
-      transport.receive(FLOODED);
-      const error = await failure;
-      expect(error).toBeInstanceOf(ServerError);
-      expect((error as ServerError).code).toBe(ErrorCode.ClientIsFlooding);
-      expect(floodWaitMs(error)).toBe(2_000);
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(transport.sent).toHaveLength(baseline + 1);
-    } finally {
-      vi.useRealTimers();
-    }
+    const failure = client.exec("whoami").catch((error: unknown) => error);
+    await transport.sentCount(baseline + 1);
+    transport.receive(FLOODED);
+    const error = await failure;
+    expect(error).toBeInstanceOf(ServerError);
+    expect((error as ServerError).code).toBe(ErrorCode.ClientIsFlooding);
+    expect(floodWaitMs(error)).toBe(2_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(transport.sent).toHaveLength(baseline + 1);
   });
 
   it("fails a connect that is refused while connecting", async () => {
@@ -884,17 +921,23 @@ describe("QueryClient line middleware", () => {
   });
 
   it("holds every later command behind a middleware that waits, in order", async () => {
-    let release: (() => void) | undefined;
+    const entered = deferred();
+    const release = deferred();
     const holding: LineMiddleware = (next) => async (line, options) => {
-      if (line.name === "first") await new Promise<void>((resolve) => (release = resolve));
+      if (line.name === "first") {
+        entered.resolve();
+        await release.promise;
+      }
       return next(line, options);
     };
     const { client, transport, baseline } = await connected({ lineMiddleware: [holding] });
+    vi.useFakeTimers();
     const first = client.exec("first");
     const second = client.exec("second");
-    await new Promise((r) => setTimeout(r, 20));
+    await entered.promise;
+    await vi.advanceTimersByTimeAsync(20);
     expect(transport.sent).toHaveLength(baseline);
-    release?.();
+    release.resolve();
     await transport.sentCount(baseline + 1);
     expect(transport.sent.slice(baseline)).toEqual(["first"]);
     transport.receive("a=1", "error id=0 msg=ok");
@@ -906,28 +949,42 @@ describe("QueryClient line middleware", () => {
   });
 
   it("starts the timeout at the command's turn, and bounds the middleware's wait", async () => {
-    const hung: LineMiddleware = (next) => (line, options) =>
-      line.name === "held" ? new Promise(() => {}) : next(line, options);
+    const entered = deferred();
+    const hung: LineMiddleware = (next) => (line, options) => {
+      if (line.name !== "held") return next(line, options);
+      entered.resolve();
+      return new Promise(() => {});
+    };
     const { client } = await connected({ lineMiddleware: [hung] });
-    const started = Date.now();
-    await expect(client.exec("held", { timeoutMs: 30 })).rejects.toBeInstanceOf(
-      CommandTimeoutError,
-    );
-    expect(Date.now() - started).toBeLessThan(500);
+    vi.useFakeTimers();
+    let settled = false;
+    const failure = client
+      .exec("held", { timeoutMs: 30 })
+      .catch((error: unknown) => error)
+      .finally(() => {
+        settled = true;
+      });
+    await entered.promise;
+    await vi.advanceTimersByTimeAsync(29);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await failure).toBeInstanceOf(CommandTimeoutError);
   });
 
   it("aborts the signal of a line it holds when the caller aborts", async () => {
     let signal: AbortSignal | undefined;
+    const entered = deferred();
     const holding: LineMiddleware = (next) => (line, options) => {
       if (line.name !== "held") return next(line, options);
       signal = options.signal;
+      entered.resolve();
       return new Promise(() => {});
     };
     const { client } = await connected({ lineMiddleware: [holding] });
     const reason = new Error("stop");
     const caller = new AbortController();
     const failed = expect(client.exec("held", { signal: caller.signal })).rejects.toBe(reason);
-    await new Promise((r) => setTimeout(r, 5));
+    await entered.promise;
     expect(signal?.aborted).toBe(false);
     caller.abort(reason);
     await failed;
@@ -937,9 +994,11 @@ describe("QueryClient line middleware", () => {
 
   it("aborts a held line on disconnect, rejects it with NotConnectedError, and never writes it", async () => {
     let signal: AbortSignal | undefined;
+    const entered = deferred();
     const holding: LineMiddleware = (next) => async (line, options) => {
       if (line.name !== "held") return next(line, options);
       signal = options.signal;
+      entered.resolve();
       await new Promise<void>((resolve) =>
         options.signal.addEventListener("abort", () => resolve()),
       );
@@ -948,7 +1007,7 @@ describe("QueryClient line middleware", () => {
     const { client, transport, baseline } = await connected({ lineMiddleware: [holding] });
     const held = expect(client.exec("held")).rejects.toBeInstanceOf(NotConnectedError);
     const queued = expect(client.exec("second")).rejects.toBeInstanceOf(NotConnectedError);
-    await new Promise((r) => setTimeout(r, 5));
+    await entered.promise;
     await client.disconnect();
     await held;
     await queued;
@@ -975,10 +1034,14 @@ describe("QueryClient line middleware", () => {
   });
 
   it("fires onSent when the line is handed to the connection, once", async () => {
-    let release: (() => void) | undefined;
+    const entered = deferred();
+    const release = deferred();
     let waiting = false;
     const twice: LineMiddleware = (next) => async (line, options) => {
-      if (waiting) await new Promise<void>((resolve) => (release = resolve));
+      if (waiting) {
+        entered.resolve();
+        await release.promise;
+      }
       try {
         return await next(line, options);
       } catch {
@@ -989,9 +1052,9 @@ describe("QueryClient line middleware", () => {
     let sent = 0;
     waiting = true;
     const answered = client.exec("whoami", { onSent: () => sent++ });
-    await new Promise((r) => setTimeout(r, 5));
+    await entered.promise;
     expect(sent).toBe(0);
-    release?.();
+    release.resolve();
     await transport.sentCount(baseline + 1);
     transport.receive("error id=1 msg=x");
     await transport.sentCount(baseline + 2);
@@ -1003,6 +1066,7 @@ describe("QueryClient line middleware", () => {
 
 describe("QueryClient transport seams", () => {
   it("opens a tcp connection through the connect it was given", async () => {
+    vi.useFakeTimers();
     const stream = fakeStream();
     const dialled: Array<[string, number]> = [];
     const client = new QueryClient({
@@ -1019,14 +1083,13 @@ describe("QueryClient transport seams", () => {
     expect(client.transport).toBeUndefined();
     expect(client.remoteHost).toBeUndefined();
     const connecting = client.connect();
-    await waitFor(() => dialled.length === 1);
+    await stream.sentCount(1);
     // The server's two-line banner, then the version and whoami the setup asks for.
     stream.feed("TS3\n\rWelcome to the TeamSpeak 3 ServerQuery interface.\n\r");
-    await waitFor(() => client.transport !== undefined);
     liveTransport(client).onLine?.("version=3.13.8 build=1 platform=Linux");
     liveTransport(client).onLine?.("error id=0 msg=ok");
     // The next command is sent once that answer is read.
-    await new Promise((r) => setTimeout(r, 0));
+    await stream.sentCount(2);
     liveTransport(client).onLine?.("client_id=1");
     liveTransport(client).onLine?.("error id=0 msg=ok");
     await connecting;
@@ -1035,12 +1098,15 @@ describe("QueryClient transport seams", () => {
     expect(client.remoteHost).toBe("ts.example.com");
     // The live transport is readable, and says what it can do.
     expect(liveTransport(client).supportsNotifications).toBe(true);
-    await client.disconnect();
+    const disconnecting = client.disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await disconnecting;
     expect(client.transport).toBeUndefined();
     expect(client.remoteHost).toBeUndefined();
   });
 
   it("uses an SSH client it was handed, without a handshake of its own", async () => {
+    vi.useFakeTimers();
     const channel = fakeStream();
     const opened: string[] = [];
     const client = new QueryClient({
@@ -1052,13 +1118,13 @@ describe("QueryClient transport seams", () => {
     });
 
     const connecting = client.connect();
-    await waitFor(() => opened.includes("shell"));
+    await channel.sentCount(1);
+    expect(opened).toContain("shell");
     channel.feed("TS3\n\rWelcome to the TeamSpeak 3 ServerQuery interface.\n\r");
-    await waitFor(() => client.transport !== undefined);
     liveTransport(client).onLine?.("version=6.0.0-beta13.1 build=1 platform=Linux");
     liveTransport(client).onLine?.("error id=0 msg=ok");
     // The next command is sent once that answer is read.
-    await new Promise((r) => setTimeout(r, 0));
+    await channel.sentCount(2);
     liveTransport(client).onLine?.("client_id=1");
     liveTransport(client).onLine?.("error id=0 msg=ok");
     await connecting;
@@ -1068,15 +1134,18 @@ describe("QueryClient transport seams", () => {
     expect(opened).not.toContain("connect");
     expect(client.serverFamily).toBe("ts6");
     expect(client.remoteHost).toBe("ts.example.com");
-    await client.disconnect();
+    const disconnecting = client.disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await disconnecting;
     expect(client.remoteHost).toBeUndefined();
     // The session is released once the channel is closed, which is what
     // releases an SSH connection the caller handed over.
     channel.destroy();
-    await waitFor(() => opened.includes("end"));
+    expect(opened).toContain("end");
   });
 
   it("asks an SSH factory for a client, and rejects a connect that is not one", async () => {
+    vi.useFakeTimers();
     const channel = fakeStream();
     let made = 0;
     const client = new QueryClient({
@@ -1090,19 +1159,20 @@ describe("QueryClient transport seams", () => {
     });
 
     const connecting = client.connect();
-    await waitFor(() => made === 1);
+    await channel.sentCount(1);
     channel.feed("TS3\n\rWelcome.\n\r");
-    await waitFor(() => client.transport !== undefined);
     liveTransport(client).onLine?.("version=3.13.8 build=1 platform=Linux");
     liveTransport(client).onLine?.("error id=0 msg=ok");
     // The next command is sent once that answer is read.
-    await new Promise((r) => setTimeout(r, 0));
+    await channel.sentCount(2);
     liveTransport(client).onLine?.("client_id=1");
     liveTransport(client).onLine?.("error id=0 msg=ok");
     await connecting;
 
     expect(made).toBe(1);
-    await client.disconnect();
+    const disconnecting = client.disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await disconnecting;
 
     expect(() => tcpQuery({ host: "h", connect: "nope" } as unknown as TcpQueryOptions)).toThrow(
       TypeError,
@@ -1201,6 +1271,7 @@ describe("QueryClient errors", () => {
 
 describe("QueryClient reconnection", () => {
   it("does not retry a connection it never established", async () => {
+    vi.useFakeTimers();
     const transport = new FakeTransport();
     let logins = 0;
     transport.auto = (line) => {
@@ -1217,7 +1288,7 @@ describe("QueryClient reconnection", () => {
     );
 
     await expect(client.connect()).rejects.toBeInstanceOf(ServerError);
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.advanceTimersByTimeAsync(10_000);
 
     // `connect()` is the caller's to retry; the option only covers a session
     // that dropped after it was established.
@@ -1248,9 +1319,9 @@ describe("QueryClient reconnection", () => {
     client.on("disconnected", (e) => seen.push(e));
 
     await client.connect();
+    vi.useFakeTimers();
     transport.dropStream?.(new Error("reset"));
-    await waitFor(() => client.status === "disconnected" && seen.length > 0);
-    await new Promise((r) => setTimeout(r, 50));
+    await vi.advanceTimersByTimeAsync(10_000);
 
     expect(seen[0]?.willReconnect).toBe(true);
     // The attempt's login is refused, so the loop stops and says so.
@@ -1284,9 +1355,9 @@ describe("QueryClient reconnection", () => {
       },
     );
     await client.connect();
+    vi.useFakeTimers();
     transport.dropStream?.(new Error("reset"));
-    await waitFor(() => sessions >= 2);
-    await new Promise((r) => setTimeout(r, 100));
+    await vi.advanceTimersByTimeAsync(10_000);
 
     // A `use` the server refuses ends the loop at the first attempt, unless it
     // is the flood limit, which clears by itself; another command is not one
@@ -1304,11 +1375,14 @@ describe("QueryClient reconnection", () => {
     client.on("connected", (e) => reconnects.push(e.reconnected));
 
     await client.connect();
+    vi.useFakeTimers();
     // The loop's own attempt is answered the same way the first connection
     // was; the transport keeps answering by itself for that reason.
     transport.onClose?.(new Error("reset"));
-    await waitFor(() => client.status === "connected");
-    await new Promise((r) => setTimeout(r, 10));
+    // Advance past the 1 ms backoff and the empty-row quiet window on whoami.
+    await vi.advanceTimersByTimeAsync(100);
+    expect(client.status).toBe("connected");
+    await vi.advanceTimersByTimeAsync(10_000);
 
     expect(reconnects).toEqual([false, true]);
     await client.disconnect();
@@ -1322,9 +1396,10 @@ describe("QueryClient reconnection", () => {
     });
     await client.connect();
     await client.disconnect();
+    vi.useFakeTimers();
     const dropped = transport.sent.length;
     transport.onClose?.(new Error("reset"));
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.advanceTimersByTimeAsync(10_000);
 
     expect(client.status).toBe("disconnected");
     expect(transport.sent.length).toBe(dropped);
@@ -1342,12 +1417,8 @@ describe("QueryClient idle sessions", () => {
     await client.connect();
     const sent = fake.sent.length;
     vi.useFakeTimers();
-    try {
-      await vi.advanceTimersByTimeAsync(10 * 60_000);
-      expect(fake.sent).toHaveLength(sent);
-    } finally {
-      vi.useRealTimers();
-    }
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(fake.sent).toHaveLength(sent);
     await client.disconnect();
   });
 

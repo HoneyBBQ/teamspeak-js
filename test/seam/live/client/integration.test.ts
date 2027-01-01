@@ -37,7 +37,7 @@ import {
   Reason,
   PropertyName,
 } from "@honeybbq/teamspeak";
-import type { ChannelID, ServerEventMap } from "@honeybbq/teamspeak";
+import type { ChannelID } from "@honeybbq/teamspeak";
 import {
   getChannelDescription,
   subscribeChannel,
@@ -103,8 +103,12 @@ import {
   SERVER_PASSWORD,
   VOICE_ADDR as ADDR,
   adminQueryOptions,
+  eventually,
   nextEvent,
   openAdminQuery,
+  pollUntil,
+  sleep,
+  withTimeout,
 } from "../../helpers/live.js";
 
 const USES_CONNECT_AUTH =
@@ -128,7 +132,7 @@ async function connectWithRetries(client: Client): Promise<void> {
     } catch (error) {
       if (attempt === CONNECT_ATTEMPTS) throw error;
       console.warn(`connect attempt ${attempt} of ${CONNECT_ATTEMPTS} failed: ${String(error)}`);
-      await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_DELAY_MS));
+      await sleep(CONNECT_RETRY_DELAY_MS);
     }
   }
 }
@@ -177,8 +181,11 @@ beforeAll(async () => {
     },
   });
   selfClientEnter = new Promise((resolve) => {
-    client.on("clientEnter", (info) => {
-      if (info.id === client.clientID) resolve(info);
+    const off = client.on("clientEnter", (info) => {
+      if (info.id === client.clientID) {
+        off();
+        resolve(info);
+      }
     });
   });
 
@@ -260,7 +267,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     // the server acknowledges it again.
     it("accepts the dummy-keyed acknowledgement of clientek, so nothing is resent", async () => {
       const before = sharedCommandPacketsSent;
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await sleep(1_500);
       expect(sharedHandshakeResends).toBe(0);
       expect(sharedCommandPacketsSent).toBe(before);
     });
@@ -272,12 +279,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     });
 
     it("clientEnter reports the server-assigned channel ID", async () => {
-      const info = await Promise.race([
-        selfClientEnter,
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("clientEnter timeout")), 8_000),
-        ),
-      ]);
+      const info = await withTimeout(selfClientEnter, 8_000, "clientEnter timeout");
 
       console.log(`clientEnter: clid=${info.id} cid=${info.channelID}`);
       expect(info.channelID).toBeGreaterThan(0n);
@@ -453,11 +455,18 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       // same channel arrives with no ctid at all. The shared client plus one peer
       // in the same channel reliably produce that batch for a joining observer.
       const observed = new Map<string, bigint>();
+      let offEnter: (() => void) | undefined;
       await connectPeer("ts-js-peer");
-      await connectPeer("ts-js-observer", (observer) =>
-        observer.on("clientEnter", (info) => observed.set(info.nickname, info.channelID)),
-      );
-      await new Promise((r) => setTimeout(r, 1_000));
+      await connectPeer("ts-js-observer", (observer) => {
+        offEnter = observer.on("clientEnter", (info) =>
+          observed.set(info.nickname, info.channelID),
+        );
+      });
+      try {
+        await sleep(1_000);
+      } finally {
+        offEnter?.();
+      }
 
       const shared = observed.get("ts-js-integ");
       const peer = observed.get("ts-js-peer");
@@ -764,18 +773,11 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
 
         socket!.close();
 
-        const recovered = await new Promise<boolean>((resolve) => {
-          const poll = setInterval(() => {
-            if (recovering.status === ClientStatus.Connected && recovering.clientID !== firstID) {
-              clearInterval(poll);
-              resolve(true);
-            }
-          }, 250);
-          setTimeout(() => {
-            clearInterval(poll);
-            resolve(false);
-          }, 60_000);
-        });
+        const recovered = await pollUntil(
+          () => recovering.status === ClientStatus.Connected && recovering.clientID !== firstID,
+          60_000,
+          250,
+        );
 
         console.log(`reconnect: ${firstID} -> ${recovering.clientID}`);
         expect(recovered).toBe(true);
@@ -820,18 +822,12 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
           const firstID = second.clientID;
 
           socket!.close();
-          await new Promise<void>((resolve, reject) => {
-            const poll = setInterval(() => {
-              if (second.status === ClientStatus.Connected && second.clientID !== firstID) {
-                clearInterval(poll);
-                resolve();
-              }
-            }, 250);
-            setTimeout(() => {
-              clearInterval(poll);
-              reject(new Error("did not reconnect"));
-            }, 60_000);
-          });
+          await eventually(
+            "reconnect",
+            () => second.status === ClientStatus.Connected && second.clientID !== firstID,
+            60_000,
+            250,
+          );
 
           // Still a suffix of the requested name, and one digit run, not a drift.
           const again = await nameOf(second);
@@ -855,7 +851,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       await connectWithRetries(client);
       await client.disconnect();
 
-      await new Promise((r) => setTimeout(r, 2_500));
+      await sleep(2_500);
       expect(client.status).toBe(ClientStatus.Disconnected);
     }, 45_000);
 
@@ -864,38 +860,29 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       // budget. Needs i_client_whisper_power on the bot's server group.
       const listener = peers.get("ts-js-observer") ?? (await connectPeer("ts-js-observer"));
 
-      const received = new Promise<boolean>((resolve) => {
-        listener.on("voiceData", () => resolve(true));
-        setTimeout(() => resolve(false), 5_000);
-      });
+      const received = nextEvent(listener, "voiceData", () => true, 5_000).then(
+        () => true,
+        () => false,
+      );
 
       const frame = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
       for (let i = 0; i < 12; i++) {
         sharedClient.sendWhisper(frame, { clients: [listener.clientID] }, 5);
-        await new Promise((r) => setTimeout(r, 20));
+        await sleep(20);
       }
 
       expect(await received).toBe(true);
     }, 45_000);
 
     it("onTextMessage — receives message sent to self", async () => {
-      const received = new Promise<string>((resolve) => {
-        sharedClient.on("textMessage", (msg) => {
-          resolve(msg.message);
-        });
-      });
+      const received = nextEvent(sharedClient, "textMessage", () => true, 8_000);
 
       const ownID = sharedClient.clientID;
       await sendPrivateMessage(sharedClient, asClientID(ownID), "hello from ts-js-integ");
 
-      const msg = await Promise.race([
-        received,
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("text message timeout")), 8_000),
-        ),
-      ]);
+      const msg = await received;
 
-      expect(msg).toBe("hello from ts-js-integ");
+      expect(msg.message).toBe("hello from ts-js-integ");
     }, 15_000);
 
     it("trace — reports every milestone of a session, in order, with what the server said", async () => {
@@ -932,9 +919,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       try {
         await traced.connect({ signal: AbortSignal.timeout(CONNECT_ATTEMPT_MS) });
         // The welcome sequence ends shortly after the session starts.
-        for (let i = 0; i < 100 && !calls.some((c) => c.name === "welcomeDone"); i++) {
-          await new Promise((r) => setTimeout(r, 50));
-        }
+        await pollUntil(() => calls.some((c) => c.name === "welcomeDone"), 5_000, 50);
         expect(calls.map((c) => c.name)).toEqual([
           "resolveStart",
           "resolveDone",
@@ -1024,8 +1009,6 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
 // which a voice client of the default group is not, so a query connection acts;
 // without a query endpoint those cases skip.
 
-const EVENT_MS = 8_000;
-
 describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
   "Integration — events about other clients",
   () => {
@@ -1039,9 +1022,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
       subjectID = asClientID(subject.clientID);
       // The bystander must have seen the subject enter, which it does as it is
       // in the same channel; wait for the roster rather than assume it.
-      for (let i = 0; i < 50 && bystander().view.client(subjectID) === undefined; i++) {
-        await new Promise((r) => setTimeout(r, 100));
-      }
+      await pollUntil(() => bystander().view.client(subjectID) !== undefined, 5_000, 100);
       if (HAS_ADMIN) {
         admin = await openAdminQuery("ts-js-live-admin");
       }
@@ -1194,33 +1175,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
 // (the query connection) acts; every test puts back what it changed.
 
 /** What both kinds of client offer for the events they share. */
-interface Watcher {
-  on<K extends keyof ServerEventMap>(
-    name: K,
-    listener: (payload: ServerEventMap[K]) => void,
-  ): () => void;
-}
-
-/** Resolve with the first event of `name` that `match` accepts; reject when none arrives. */
-function seen<K extends keyof ServerEventMap>(
-  watcher: Watcher,
-  name: K,
-  match: (payload: ServerEventMap[K]) => boolean = () => true,
-  ms = EVENT_MS,
-): Promise<ServerEventMap[K]> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      off();
-      reject(new Error(`no ${name} event arrived`));
-    }, ms);
-    const off = watcher.on(name, (payload) => {
-      if (!match(payload)) return;
-      clearTimeout(timer);
-      off();
-      resolve(payload);
-    });
-  });
-}
+type Watcher = Client | QueryClient;
 
 /**
  * Whether no event of `name` that `match` accepts arrives within `ms`; for the
@@ -1237,7 +1192,7 @@ async function never<K extends keyof EventMap>(
   const off = client.on(name, ((payload: EventMap[K]) => {
     if (match(payload)) arrived = true;
   }) as never);
-  await new Promise((resolve) => setTimeout(resolve, ms));
+  await sleep(ms);
   off();
   return !arrived;
 }
@@ -1259,9 +1214,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     beforeAll(async () => {
       subject = peers.get("ts-js-peer") ?? (await connectPeer("ts-js-peer"));
       subjectID = asClientID(subject.clientID);
-      for (let i = 0; i < 50 && bystander().view.client(subjectID) === undefined; i++) {
-        await new Promise((r) => setTimeout(r, 100));
-      }
+      await pollUntil(() => bystander().view.client(subjectID) !== undefined, 5_000, 100);
       if (HAS_ADMIN) {
         admin = await openAdminQuery("ts-js-live-admin");
         const channels = await listChannels(admin);
@@ -1284,8 +1237,8 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     }, 30_000);
 
     const watchers: ReadonlyArray<readonly [string, () => Watcher | undefined]> = [
-      ["a bystander voice client", () => bystander() as unknown as Watcher],
-      ["a TS3 raw ServerQuery client", () => rawObserver as unknown as Watcher | undefined],
+      ["a bystander voice client", () => bystander()],
+      ["a TS3 raw ServerQuery client", () => rawObserver],
     ];
 
     describe.each(watchers)("seen by %s", (who, getWatcher) => {
@@ -1303,7 +1256,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         const watcher = needs(ctx);
         const a = admin!;
         const name = tag();
-        const created = seen(watcher, "channelCreated", (e) => e.changes.name === name);
+        const created = nextEvent(watcher, "channelCreated", (e) => e.changes.name === name);
         const cid = await createChannel(a, {
           name,
           topic: "t1",
@@ -1323,7 +1276,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
           expect(c.changes).toMatchObject({ topic: "t1", isPermanent: true, maxClients: 5 });
           expect(c.invokerUID).toBe("serveradmin");
 
-          const edited = seen(watcher, "channelEdited", (e) => e.channelID === cid);
+          const edited = nextEvent(watcher, "channelEdited", (e) => e.channelID === cid);
           await editChannel(a, cid, { topic: "t2" });
           const e = await edited;
           expect(Object.keys(e.changes)).toEqual(["topic"]);
@@ -1331,13 +1284,13 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
           expect(e.reason).toBe(Reason.ChannelEdit);
           expect(e.invokerUID).toBe("serveradmin");
 
-          const moved = seen(watcher, "channelMoved", (m) => m.channelID === cid);
+          const moved = nextEvent(watcher, "channelMoved", (m) => m.channelID === cid);
           await moveChannel(a, cid, alphaID, { order: 0n as ChannelID });
           const m = await moved;
           expect(m).toMatchObject({ channelID: cid, parentID: alphaID, order: 0n });
           expect(m.invokerUID).toBe("serveradmin");
 
-          const deleted = seen(watcher, "channelDeleted", (d) => d.channelID === cid);
+          const deleted = nextEvent(watcher, "channelDeleted", (d) => d.channelID === cid);
           await deleteChannel(a, cid, { force: true });
           made.splice(made.indexOf(cid), 1);
           const d = await deleted;
@@ -1357,24 +1310,32 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         const cid = await createChannel(a, { name: tag(), isPermanent: true });
         made.push(cid);
         try {
-          const descriptionSignal = seen(
+          const descriptionSignal = nextEvent(
             watcher,
             "channelDescriptionChanged",
             (e) => e.channelID === cid,
           );
-          const descriptionEdit = seen(watcher, "channelEdited", (e) => e.channelID === cid);
+          const descriptionEdit = nextEvent(watcher, "channelEdited", (e) => e.channelID === cid);
           await editChannel(a, cid, { description: "a description" });
           await descriptionSignal;
           expect(Object.keys((await descriptionEdit).changes)).toEqual([]);
 
-          const set = seen(watcher, "channelEdited", (e) => e.channelID === cid);
-          const setSignal = seen(watcher, "channelPasswordChanged", (e) => e.channelID === cid);
+          const set = nextEvent(watcher, "channelEdited", (e) => e.channelID === cid);
+          const setSignal = nextEvent(
+            watcher,
+            "channelPasswordChanged",
+            (e) => e.channelID === cid,
+          );
           await editChannel(a, cid, { password: "hunter3" });
           await setSignal;
           expect((await set).changes).toEqual({ hasPassword: true });
 
-          const cleared = seen(watcher, "channelEdited", (e) => e.channelID === cid);
-          const clearedSignal = seen(watcher, "channelPasswordChanged", (e) => e.channelID === cid);
+          const cleared = nextEvent(watcher, "channelEdited", (e) => e.channelID === cid);
+          const clearedSignal = nextEvent(
+            watcher,
+            "channelPasswordChanged",
+            (e) => e.channelID === cid,
+          );
           await editChannel(a, cid, { password: "" });
           await clearedSignal;
           expect((await cleared).changes).toEqual({ hasPassword: false });
@@ -1391,7 +1352,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         const name = info[PropertyName.VirtualServerName] ?? "";
         const welcome = info[PropertyName.VirtualServerWelcomeMessage] ?? "";
         try {
-          const renamed = seen(
+          const renamed = nextEvent(
             watcher,
             "serverEdited",
             (e) => PropertyName.VirtualServerName in e.changes,
@@ -1401,7 +1362,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
           expect(r.changes).toEqual({ [PropertyName.VirtualServerName]: `${name} (ev)` });
           expect(r.invokerUID).toBe("serveradmin");
 
-          const welcomed = seen(
+          const welcomed = nextEvent(
             watcher,
             "serverEdited",
             (e) => !(PropertyName.VirtualServerName in e.changes),
@@ -1420,13 +1381,13 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         const watcher = needs(ctx);
         const a = admin!;
         const name = tag();
-        const created = seen(watcher, "channelCreated", (e) => e.changes.name === name);
+        const created = nextEvent(watcher, "channelCreated", (e) => e.changes.name === name);
         // The creator is moved into a temporary channel; leaving empties it.
         const cid = await createChannel(subject, { name });
         made.push(cid);
         try {
           await created;
-          const deleted = seen(watcher, "channelDeleted", (e) => e.channelID === cid, 15_000);
+          const deleted = nextEvent(watcher, "channelDeleted", (e) => e.channelID === cid, 15_000);
           const back = await listChannels(a).then((l) => l.find((c) => c.id === alphaID)!.id);
           await subject.send({
             command: "clientmove",
@@ -1467,7 +1428,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         // A real edit while the fetch is in flight is not swallowed.
         await editChannel(a, cid, { topic: "meanwhile" });
         expect(await fetched).toBe("fetched text");
-        await new Promise((r) => setTimeout(r, 1_000));
+        await sleep(1_000);
         offEdit();
         offAll();
         console.log("channelEdited events:", edits, "reasonids on the catch-all:", names);
@@ -1585,24 +1546,15 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
     }, 15_000);
 
     it("closePrivateChat: the client we wrote to is told", async () => {
-      const closed = (client: Client) =>
-        new Promise<string>((resolve, reject) => {
-          const timer = setTimeout(
-            () => reject(new Error("no chat-closed notification")),
-            EVENT_MS,
-          );
-          const off = client.on("notification", (n) => {
-            if (n.name !== "notifyclientchatclosed") return;
-            clearTimeout(timer);
-            off();
-            resolve(n.params["clid"] ?? "");
-          });
-        });
       const c = asClientID(bystander().clientID);
       await sendPrivateMessage(subject, c, "a chat to close");
-      const told = closed(bystander());
+      const told = nextEvent(
+        bystander(),
+        "notification",
+        (n) => n.name === "notifyclientchatclosed",
+      );
       await closePrivateChat(subject, c);
-      expect(await told).toBe(String(subjectID));
+      expect((await told).params["clid"] ?? "").toBe(String(subjectID));
     }, 15_000);
 
     // The five that TS3 raw ServerQuery was measured not to deliver: pinned here
@@ -1620,7 +1572,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
           await updateClient(subject, { isAway: false, awayMessage: "" });
           await sendPluginCommand(subject, "ts-js-plug", "x", "server");
           await sendChatComposing(subject, asClientID(bystander().clientID));
-          await new Promise((r) => setTimeout(r, 2_000));
+          await sleep(2_000);
         } finally {
           off();
           await updateClient(subject, { isAway: false, awayMessage: "" }).catch(() => {});

@@ -23,13 +23,7 @@ import {
   moveClient,
   NoDataError,
 } from "@honeybbq/teamspeak";
-import type {
-  ChannelID,
-  ClientID,
-  ClientMovedEvent,
-  CommandExecutor,
-  ServerEventMap,
-} from "@honeybbq/teamspeak";
+import type { ChannelID, ClientID, ClientMovedEvent, CommandExecutor } from "@honeybbq/teamspeak";
 import { subscribeChannel, type Client } from "@honeybbq/teamspeak/client";
 import type { QueryClient } from "@honeybbq/teamspeak/query";
 import {
@@ -40,7 +34,9 @@ import {
   SERVER_FAMILY,
   SKIP,
   connectVoice,
+  nextEvent,
   pollUntil,
+  sleep,
   type Kind,
 } from "../../helpers/live.js";
 import { shouldSkip, strictSkip } from "../../strict-skip.js";
@@ -58,11 +54,8 @@ async function makeChannel(q: CommandExecutor, name: string): Promise<ChannelID>
   }
 }
 
-interface Watcher {
-  on<K extends "clientMoved">(name: K, listener: (payload: ServerEventMap[K]) => void): () => void;
-}
+type Watcher = Client | QueryClient;
 
-/** The next move of `clientID` that `watcher` sees. */
 /**
  * The next move of `clientID` into `target`. Matching the target as well keeps
  * a late event of an earlier move from being taken for this one.
@@ -72,18 +65,12 @@ function nextMove(
   clientID: ClientID,
   target: ChannelID,
 ): Promise<ClientMovedEvent> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      off();
-      reject(new Error("no clientMoved event arrived"));
-    }, EVENT_MS);
-    const off = watcher.on("clientMoved", (event) => {
-      if (event.clientID !== clientID || event.targetChannelID !== target) return;
-      clearTimeout(timer);
-      off();
-      resolve(event);
-    });
-  });
+  return nextEvent(
+    watcher,
+    "clientMoved",
+    (event) => event.clientID === clientID && event.targetChannelID === target,
+    EVENT_MS,
+  );
 }
 
 describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR or query env is not set"))(
@@ -204,7 +191,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR or query env is 
       made.push(channel);
       await subscribeChannel(observer, channel);
       await editChannel(admin, channel, { description: "the text" });
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await sleep(500);
 
       const listed = (await listChannels(admin)).find((c) => c.id === channel)!;
       expect("description" in listed).toBe(false);

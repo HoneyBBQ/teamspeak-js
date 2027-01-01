@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "./client.js";
 import { SshHostKeyError } from "./errors.js";
 import { defaultQueryShouldRetry } from "./reconnect.js";
@@ -27,10 +27,15 @@ const fake = vi.hoisted(() => {
     written: string[] = [];
     ended = false;
     #handlers = new Map<string, Listener[]>();
+    #waiters: Array<() => void> = [];
 
     write(data: string, callback: (error?: Error | null) => void): void {
       this.written.push(data);
+      for (const wake of this.#waiters.splice(0)) wake();
       callback();
+    }
+    async sentCount(n: number): Promise<void> {
+      while (this.written.length < n) await new Promise<void>((r) => this.#waiters.push(r));
     }
     end(): void {
       this.ended = true;
@@ -107,6 +112,10 @@ function knownHostsFile(name: string, ...lines: string[]): string {
 
 beforeEach(() => {
   fake.FakeClient.instances.length = 0;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 /**
@@ -373,7 +382,7 @@ describe("the check ssh2 is given", () => {
     expect(await outcome).toBeInstanceOf(SshHostKeyError);
     // The rejection nobody awaits must not surface as an unhandled one, which
     // would fail this run; let it settle first.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise<void>((resolve) => setImmediate(resolve));
   });
 
   it("refuses a key it cannot read, without asking the check", async () => {
@@ -421,7 +430,10 @@ describe("closing the transport", () => {
     const { ssh, transport } = await live({ hostKey: () => {} });
     expect(ssh.ended).toBe(false);
 
-    await transport.close();
+    vi.useFakeTimers();
+    const closing = transport.close();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await closing;
 
     // Not merely the shell channel: the connection underneath it is released,
     // which is what lets a process that connected over SSH exit.
@@ -431,7 +443,10 @@ describe("closing the transport", () => {
 
   it("ends it once, however many times close() is called", async () => {
     const { ssh, transport } = await live({ hostKey: () => {} });
-    await transport.close();
+    vi.useFakeTimers();
+    const closing = transport.close();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await closing;
     await transport.close();
     expect(ssh.ended).toBe(true);
   });
@@ -462,13 +477,13 @@ describe("closing the transport", () => {
     // The client installs its line handler once the open transport comes back,
     // which is a microtask later: feeding the server's lines before that loses
     // them, and the connection then waits for an answer that already arrived.
-    await vi.waitFor(() => expect(client.transport).toBeDefined());
+    await ssh.channel.sentCount(1);
     // The two banner lines the transport drops, then the setup's own answers.
     ssh.channel.emit("data", Buffer.from("TS3\n\rWelcome.\n\r"));
     ssh.channel.emit("data", Buffer.from("version=6.0.0-beta13.1 build=1 platform=Linux\n\r"));
     ssh.channel.emit("data", Buffer.from("error id=0 msg=ok\n\r"));
     // whoami is sent once that answer is read.
-    await new Promise((r) => setTimeout(r, 0));
+    await ssh.channel.sentCount(2);
     ssh.channel.emit("data", Buffer.from("client_id=1\n\rerror id=0 msg=ok\n\r"));
     await connecting;
     return { ssh, client };
@@ -479,14 +494,20 @@ describe("closing the transport", () => {
     expect(ssh.ended).toBe(false);
 
     // The whole path an application takes, not only the transport's own close.
-    await client.disconnect();
+    vi.useFakeTimers();
+    const disconnecting = client.disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await disconnecting;
 
     expect(ssh.ended).toBe(true);
   });
 
   it("ends the SSH client when `await using` disposes the QueryClient", async () => {
     const { ssh, client } = await connected();
-    await client[Symbol.asyncDispose]();
+    vi.useFakeTimers();
+    const disposing = client[Symbol.asyncDispose]();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await disposing;
     expect(ssh.ended).toBe(true);
   });
 });

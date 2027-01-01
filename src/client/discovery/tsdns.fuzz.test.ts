@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fc from "fast-check";
 import { createServer } from "node:net";
 import type { AddressInfo, Server } from "node:net";
@@ -11,6 +11,7 @@ import { MAX_DISCOVERY_RESPONSE, lookupTSDNS } from "./resolver.js";
 
 let server: Server | undefined;
 afterEach(() => {
+  vi.useRealTimers();
   server?.close();
   server = undefined;
 });
@@ -65,9 +66,18 @@ describe("a TSDNS answer", () => {
   }, 60_000);
 
   it("is rejected once it is longer than the bound without a line", async () => {
-    const address = await serving([new Uint8Array(MAX_DISCOVERY_RESPONSE + 100).fill(0x61)]);
-    const started = Date.now();
+    const listening = createServer((socket) => {
+      socket.once("data", () => {
+        socket.write(new Uint8Array(MAX_DISCOVERY_RESPONSE + 100).fill(0x61));
+        // Intentionally leave the connection open: lookupTSDNS must reject on the bound alone.
+      });
+      socket.on("error", () => {});
+    });
+    server = listening;
+    await new Promise<void>((resolve) => listening.listen(0, "127.0.0.1", resolve));
+    const address = `127.0.0.1:${(listening.address() as AddressInfo).port}`;
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await expect(lookupTSDNS(address, "example.com")).rejects.toThrow();
-    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });

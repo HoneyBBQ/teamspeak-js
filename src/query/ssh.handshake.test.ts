@@ -54,7 +54,11 @@ beforeAll(async () => {
       client.on("session", (accept) => {
         accept().on("shell", (acceptShell) => {
           shells.push(1);
-          acceptShell().write("TS3\n\rWelcome to the TeamSpeak 3 ServerQuery interface.\n\r");
+          const stream = acceptShell();
+          stream.write("TS3\n\rWelcome to the TeamSpeak 3 ServerQuery interface.\n\r");
+          stream.on("data", (chunk: Buffer) => {
+            if (chunk.toString().includes("quit")) stream.close();
+          });
         });
       });
     });

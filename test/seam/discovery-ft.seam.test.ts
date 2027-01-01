@@ -6,7 +6,7 @@ import {
   type AddressInfo,
   type Server as NetServer,
 } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { asChannelID, escape } from "@honeybbq/teamspeak";
 import { Client, Resolver, generateIdentitySync } from "@honeybbq/teamspeak/client";
 import { FileTransfer, classicAvatarPath } from "@honeybbq/teamspeak/file/classic";
@@ -76,13 +76,6 @@ async function startFakeFtServer(
   };
 }
 
-const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => {
-  while (cleanups.length > 0) {
-    await cleanups.pop()!().catch(() => {});
-  }
-});
-
 describe("Discovery -> remoteHost -> Classic FT seam", () => {
   it("resolves SRV alias to 127.0.0.1 while keeping Client.address as the alias and dials FT automatically", async () => {
     const expectedByKey = new Map<string, number>();
@@ -91,7 +84,7 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
     let nextKeySeq = 1;
 
     const ftServer = await startFakeFtServer("127.0.0.1", expectedByKey);
-    cleanups.push(() => ftServer.close());
+    onTestFinished(() => ftServer.close().catch(() => {}));
 
     const voiceServer = await FakeVoiceServer.start({
       family: 4,
@@ -130,7 +123,7 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
         ctx.replyError(0, "ok");
       },
     });
-    cleanups.push(() => voiceServer.close());
+    onTestFinished(() => voiceServer.close().catch(() => {}));
 
     const resolver = new Resolver({
       resolveSrv: async (name) => {
@@ -142,7 +135,7 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
     });
 
     const client = new Client(identity, "voice.alias.invalid", "AliasBot", { resolver });
-    cleanups.push(() => client.disconnect({ signal: AbortSignal.timeout(100) }));
+    onTestFinished(() => client.disconnect({ signal: AbortSignal.timeout(100) }).catch(() => {}));
     await client.connect({ signal: AbortSignal.timeout(5_000) });
 
     // Client keeps the configured alias in .address, and exposes the resolved bare host in .remoteHost.
@@ -171,7 +164,7 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
     const storedSizes = new Map<string, number>();
 
     const ftServer = await startFakeFtServer("127.0.0.1", expectedByKey);
-    cleanups.push(() => ftServer.close());
+    onTestFinished(() => ftServer.close().catch(() => {}));
 
     const voiceServer = await FakeVoiceServer.start({
       family: 4,
@@ -198,7 +191,7 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
         ctx.replyError(0, "ok");
       },
     });
-    cleanups.push(() => voiceServer.close());
+    onTestFinished(() => voiceServer.close().catch(() => {}));
 
     // Local TCP TSDNS server returning `127.0.0.1:<voicePort>` for `voice.alias.invalid`.
     const tsdnsServer: NetServer = createNetServer((socket) => {
@@ -213,7 +206,7 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
     });
     tsdnsServer.listen(0, "127.0.0.1");
     await once(tsdnsServer, "listening");
-    cleanups.push(async () => {
+    onTestFinished(async () => {
       const closed = once(tsdnsServer, "close");
       tsdnsServer.close();
       await closed;
@@ -230,7 +223,7 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
     });
 
     const client = new Client(identity, "voice.alias.invalid", "TsdnsBot", { resolver });
-    cleanups.push(() => client.disconnect({ signal: AbortSignal.timeout(100) }));
+    onTestFinished(() => client.disconnect({ signal: AbortSignal.timeout(100) }).catch(() => {}));
     await client.connect({ signal: AbortSignal.timeout(5_000) });
 
     expect(client.address).toBe("voice.alias.invalid");
@@ -247,7 +240,7 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
     const storedSizes = new Map<string, number>();
 
     const ftServer = await startFakeFtServer("::1", expectedByKey);
-    cleanups.push(() => ftServer.close());
+    onTestFinished(() => ftServer.close().catch(() => {}));
 
     const voiceServer = await FakeVoiceServer.start({
       family: 6,
@@ -274,10 +267,10 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
         ctx.replyError(0, "ok");
       },
     });
-    cleanups.push(() => voiceServer.close());
+    onTestFinished(() => voiceServer.close().catch(() => {}));
 
     const client = new Client(identity, `[::1]:${voiceServer.port}`, "IPv6Bot");
-    cleanups.push(() => client.disconnect({ signal: AbortSignal.timeout(100) }));
+    onTestFinished(() => client.disconnect({ signal: AbortSignal.timeout(100) }).catch(() => {}));
     await client.connect({ signal: AbortSignal.timeout(5_000) });
 
     expect(client.address).toBe(`[::1]:${voiceServer.port}`);
@@ -292,7 +285,7 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
   it("reports remoteHost === undefined on webQuery, refuses FT without host override, and succeeds with explicit host", async () => {
     const expectedByKey = new Map<string, number>();
     const ftServer = await startFakeFtServer("127.0.0.1", expectedByKey);
-    cleanups.push(() => ftServer.close());
+    onTestFinished(() => ftServer.close().catch(() => {}));
 
     let uploadedSize = 0;
     const httpServer: HttpServer = createHttpServer((req, res) => {
@@ -362,7 +355,7 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
     });
     httpServer.listen(0, "127.0.0.1");
     await once(httpServer, "listening");
-    cleanups.push(async () => {
+    onTestFinished(async () => {
       const closed = once(httpServer, "close");
       httpServer.close();
       await closed;
@@ -372,7 +365,7 @@ describe("Discovery -> remoteHost -> Classic FT seam", () => {
     const queryClient = new QueryClient({
       transport: webQuery({ url: `http://127.0.0.1:${port}`, apiKey: "k" }),
     });
-    cleanups.push(() => queryClient.disconnect());
+    onTestFinished(() => queryClient.disconnect().catch(() => {}));
     await queryClient.connect();
 
     expect(queryClient.remoteHost).toBeUndefined();

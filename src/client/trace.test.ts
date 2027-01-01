@@ -18,7 +18,9 @@ import { PacketType } from "./transport/packet.js";
 import {
   FakeSocket,
   completeCryptoInit,
+  deferred,
   dummyPacket,
+  fakeSocketFactory,
   init1Packet,
   sessionPacket,
 } from "./testing/fake-server.js";
@@ -28,10 +30,7 @@ const identity = generateIdentitySync(0);
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 const line = (text: string): Uint8Array => new TextEncoder().encode(text);
 
-async function until(condition: () => boolean): Promise<void> {
-  for (let i = 0; i < 400 && !condition(); i++) await new Promise((r) => setTimeout(r, 2));
-  expect(condition()).toBe(true);
-}
+const socketWaiters = new WeakMap<FakeSocket[], (index?: number) => Promise<FakeSocket>>();
 
 /** A socket whose connect() never completes. */
 class SlowSocket extends FakeSocket {
@@ -76,17 +75,15 @@ function recordingTrace(): {
 function makeClient(options: ClientOptions = {}): {
   client: Client;
   sockets: FakeSocket[];
+  nextSocket: (index?: number) => Promise<FakeSocket>;
 } {
-  const sockets: FakeSocket[] = [];
+  const { sockets, socketFactory, nextSocket } = fakeSocketFactory();
+  socketWaiters.set(sockets, nextSocket);
   const client = new Client(identity, "127.0.0.1:9987", "Bot", {
-    socketFactory: () => {
-      const socket = new FakeSocket();
-      sockets.push(socket);
-      return socket;
-    },
+    socketFactory,
     ...options,
   });
-  return { client, sockets };
+  return { client, sockets, nextSocket };
 }
 
 /** Each connection numbers its command packets from 0: one counter per socket. */
@@ -112,14 +109,15 @@ function deliverSession(client: Client, socket: FakeSocket, text: string): void 
 
 /** Drive a full handshake over the wire, up to and including initserver. */
 async function handshake(client: Client, sockets: FakeSocket[], index = 0): Promise<void> {
-  await until(() => sockets[index] !== undefined && clientInternals(client).handler.isOpen);
-  deliverInitIV(client, sockets[index]!);
-  deliverSession(client, sockets[index]!, "initserver aclid=7 virtualserver_version=3.13.7");
+  const socket = await socketWaiters.get(sockets)!(index);
+  deliverInitIV(client, socket);
+  deliverSession(client, socket, "initserver aclid=7 virtualserver_version=3.13.7");
 }
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  onSentLine(undefined);
 });
 
 describe("a successful attempt", () => {
@@ -144,7 +142,7 @@ describe("a successful attempt", () => {
       "sessionStart",
     ]);
     deliverSession(client, sockets[0]!, "channellistfinished");
-    await until(() => names().includes("welcomeDone"));
+    await vi.waitFor(() => expect(names()).toContain("welcomeDone"), { interval: 5 });
     expect(names().at(-1)).toBe("welcomeDone");
 
     const byName = new Map(calls.map((c) => [c.name, c.info]));
@@ -211,7 +209,7 @@ describe("a successful attempt", () => {
     });
     const a = first.client.connect();
     a.catch(() => {});
-    await until(() => sourced.names().includes("connectStart"));
+    await vi.waitFor(() => expect(sourced.names()).toContain("connectStart"), { interval: 5 });
     expect(sourced.calls.find((c) => c.name === "resolveDone")!.info).toMatchObject({
       target: "127.0.0.1:1234",
       source: "SRV",
@@ -231,7 +229,7 @@ describe("a successful attempt", () => {
     });
     const b = second.client.connect();
     b.catch(() => {});
-    await until(() => fell.names().includes("connectStart"));
+    await vi.waitFor(() => expect(fell.names()).toContain("connectStart"), { interval: 5 });
     expect(fell.calls.find((c) => c.name === "resolveDone")!.info).toMatchObject({
       target: "127.0.0.1:9987",
       source: "",
@@ -242,9 +240,9 @@ describe("a successful attempt", () => {
 
   it("fires welcomeDone at most once, and never before sessionStart", async () => {
     const { trace, names } = recordingTrace();
-    const { client, sockets } = makeClient({ trace: trace });
+    const { client, sockets, nextSocket } = makeClient({ trace: trace });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     deliverInitIV(client, sockets[0]!);
     deliverSession(client, sockets[0]!, "channellistfinished");
     await settle();
@@ -308,14 +306,19 @@ describe("a failed attempt", () => {
 
   it("in open, when the signal aborts while the socket is opening", async () => {
     const { trace, calls } = recordingTrace();
-    let socket: SlowSocket | undefined;
+    const created = deferred<SlowSocket>();
     const client = new Client(identity, "127.0.0.1:9987", "Bot", {
       trace: trace,
-      socketFactory: () => (socket = new SlowSocket()),
+      socketFactory: () => {
+        const s = new SlowSocket();
+        created.resolve(s);
+        return s;
+      },
     });
     const controller = new AbortController();
     const connecting = client.connect({ signal: controller.signal });
-    await until(() => socket !== undefined);
+    await created.promise;
+    await Promise.resolve();
     const reason = new Error("gave up");
     controller.abort(reason);
     await expect(connecting).rejects.toBe(reason);
@@ -347,9 +350,9 @@ describe("a failed attempt", () => {
 
   it("in handshake, when the socket closes before the shared secret", async () => {
     const { trace, calls } = recordingTrace();
-    const { client, sockets } = makeClient({ trace: trace });
+    const { client, sockets, nextSocket } = makeClient({ trace: trace });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     sockets[0]!.close();
     await expect(connecting).rejects.toBeInstanceOf(Error);
     expectFailedIn(calls, ConnectPhase.Handshake, (e) => expect(e).toBeInstanceOf(Error));
@@ -357,9 +360,9 @@ describe("a failed attempt", () => {
 
   it("in handshake, on a HandshakeError", async () => {
     const { trace, calls } = recordingTrace();
-    const { client, sockets } = makeClient({ trace: trace });
+    const { client, sockets, nextSocket } = makeClient({ trace: trace });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     deliverInitIV(client, sockets[0]!, "bm90IGEga2V5");
     await expect(connecting).rejects.toBeInstanceOf(HandshakeError);
     expectFailedIn(calls, ConnectPhase.Handshake, (e) => expect(e).toBeInstanceOf(HandshakeError));
@@ -369,10 +372,10 @@ describe("a failed attempt", () => {
   it("in handshake, on the idle timeout", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date", "performance"] });
     const { trace, calls } = recordingTrace();
-    const { client } = makeClient({ trace: trace });
+    const { client, nextSocket } = makeClient({ trace: trace });
     const connecting = client.connect();
     connecting.catch(() => {});
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     for (let second = 0; second < 70; second++) vi.advanceTimersByTime(1_000);
     await expect(connecting).rejects.toBeInstanceOf(ConnectionTimeoutError);
     expectFailedIn(calls, ConnectPhase.Handshake, (e) =>
@@ -382,9 +385,9 @@ describe("a failed attempt", () => {
 
   it("in handshake, when disconnect() ends it", async () => {
     const { trace, calls } = recordingTrace();
-    const { client } = makeClient({ trace: trace });
+    const { client, nextSocket } = makeClient({ trace: trace });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     await client.disconnect();
     await expect(connecting).rejects.toBeInstanceOf(NotConnectedError);
     expectFailedIn(calls, ConnectPhase.Handshake, (e) =>
@@ -407,9 +410,9 @@ describe("a failed attempt", () => {
 
   it("in join, when the server refuses before initserver", async () => {
     const { trace, calls } = recordingTrace();
-    const { client, sockets } = makeClient({ trace: trace });
+    const { client, sockets, nextSocket } = makeClient({ trace: trace });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     deliverInitIV(client, sockets[0]!);
     deliverSession(client, sockets[0]!, "error id=520 msg=wrong\\spassword");
     await expect(connecting).rejects.toMatchObject({ code: 520 });
@@ -419,9 +422,9 @@ describe("a failed attempt", () => {
 
   it("with exactly one attemptFailed even when the failure is reported twice", async () => {
     const { trace, calls } = recordingTrace();
-    const { client, sockets } = makeClient({ trace: trace });
+    const { client, sockets, nextSocket } = makeClient({ trace: trace });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     deliverInitIV(client, sockets[0]!);
     deliverSession(client, sockets[0]!, "error id=520 msg=a");
     deliverSession(client, sockets[0]!, "error id=521 msg=b");
@@ -484,7 +487,7 @@ describe("an attempt the caller's signal ended", () => {
       drive: async (_client, socket) => {
         const before = socket.sent.length;
         socket.deliver(init1Packet(puzzle(1)));
-        await until(() => socket.sent.length > before);
+        await vi.waitFor(() => expect(socket.sent.length).toBeGreaterThan(before), { interval: 5 });
         // The stage is set just after the answer is sent.
         await settle();
       },
@@ -520,11 +523,11 @@ describe("an attempt the caller's signal ended", () => {
   for (const c of cases) {
     it(`names ${c.name}, and rejects with the signal's own reason`, async () => {
       const { trace, calls } = recordingTrace();
-      const { client, sockets } = makeClient({ trace: trace });
+      const { client, sockets, nextSocket } = makeClient({ trace: trace });
       const controller = new AbortController();
       const reason = new Error("caller went away");
       const connecting = client.connect({ signal: controller.signal });
-      await until(() => clientInternals(client).handler.isOpen);
+      await nextSocket(0);
       await c.drive(client, sockets[0]!);
       controller.abort(reason);
 
@@ -577,8 +580,9 @@ describe("an attempt the caller's signal ended", () => {
 
 describe("reconnecting", () => {
   it("reports reconnectScheduled, and numbers the attempts it makes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { trace, calls, names } = recordingTrace();
-    const { client, sockets } = makeClient({
+    const { client, sockets, nextSocket } = makeClient({
       trace: trace,
       reconnect: { backoff: { initialDelayMs: 20, maxDelayMs: 20, jitter: 0 } },
     });
@@ -587,25 +591,29 @@ describe("reconnecting", () => {
     await connecting;
 
     sockets[0]!.close();
-    await until(() => sockets.length === 2);
+    await settle();
+    await vi.advanceTimersByTimeAsync(20);
+    await nextSocket(1);
     const scheduled = calls.find((c) => c.name === "reconnectScheduled")!;
     expect(scheduled.info).toMatchObject({ attempt: 1, delayMs: 20 });
     expect(scheduled.info["cause"]).toBeInstanceOf(Error);
 
     await handshake(client, sockets, 1);
-    await until(() => client.status === "connected");
+    await settle();
+    expect(client.status).toBe("connected");
     const starts = calls.filter((c) => c.name === "resolveStart");
     expect(starts.map((c) => c.info)).toMatchObject([
       { attempt: 1, reconnect: false },
       { attempt: 1, reconnect: true },
     ]);
     expect(names().filter((n) => n === "sessionStart")).toHaveLength(2);
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 
   it("reports a failed reconnection attempt, then schedules the next", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { trace, calls } = recordingTrace();
-    const { client, sockets } = makeClient({
+    const { client, sockets, nextSocket } = makeClient({
       trace: trace,
       reconnect: { backoff: { initialDelayMs: 20, maxDelayMs: 20, jitter: 0 } },
     });
@@ -613,10 +621,13 @@ describe("reconnecting", () => {
     await handshake(client, sockets);
     await connecting;
     sockets[0]!.close();
-    await until(() => sockets.length === 2);
-    await until(() => clientInternals(client).handler.isOpen);
-    sockets[1]!.close();
-    await until(() => sockets.length === 3);
+    await settle();
+    await vi.advanceTimersByTimeAsync(20);
+    const second = await nextSocket(1);
+    second.close();
+    await settle();
+    await vi.advanceTimersByTimeAsync(20);
+    await nextSocket(2);
 
     const failed = calls.filter((c) => c.name === "attemptFailed");
     expect(failed).toHaveLength(1);
@@ -627,7 +638,7 @@ describe("reconnecting", () => {
     });
     const scheduled = calls.filter((c) => c.name === "reconnectScheduled");
     expect(scheduled.map((c) => c.info["attempt"])).toEqual([1, 2]);
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 });
 
@@ -764,7 +775,7 @@ describe("disconnect() from a hook", () => {
   it("is safe from handshakeDone: the attempt fails once, in join", async () => {
     const calls: Array<[string, unknown]> = [];
     let leaving: Promise<void> | undefined;
-    const { client, sockets } = makeClient({
+    const { client, sockets, nextSocket } = makeClient({
       trace: {
         handshakeDone: () => {
           leaving = client.disconnect({ signal: AbortSignal.timeout(1) });
@@ -775,7 +786,7 @@ describe("disconnect() from a hook", () => {
     });
     const connecting = client.connect();
     connecting.catch(() => {});
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     deliverInitIV(client, sockets[0]!);
     await expect(connecting).rejects.toBeInstanceOf(NotConnectedError);
     await leaving;
@@ -850,9 +861,9 @@ describe("without a trace", () => {
 
   it("works through the internals seam used by other tests", async () => {
     const { trace, names } = recordingTrace();
-    const { client } = makeClient({ trace: trace });
+    const { client, nextSocket } = makeClient({ trace: trace });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     completeCryptoInit(clientInternals(client).crypt);
     clientInternals(client).markHandshakeDone();
     clientInternals(client).clid = 5;
@@ -894,13 +905,14 @@ describe("what each milestone knows", () => {
       { addr: "127.0.0.1:1111", source: "SRV" },
       { addr: "127.0.0.1:2222", source: "Direct" },
     ];
+    const { socketFactory, nextSocket } = fakeSocketFactory(() => new BoundSocket());
     const client = new Client(identity, "127.0.0.1:9987", "Bot", {
       trace,
-      socketFactory: () => new BoundSocket(),
+      socketFactory,
       resolver: { resolve: async () => candidates },
     });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     const done = calls.find((c) => c.name === "resolveDone")!.info;
     expect(done["candidates"]).toEqual(candidates);
     expect(done["target"]).toBe("127.0.0.1:1111");
@@ -928,7 +940,7 @@ describe("what each milestone knows", () => {
     const bare = recordingTrace();
     const second = makeClient({ trace: bare.trace });
     const again = second.client.connect();
-    await until(() => clientInternals(second.client).handler.isOpen);
+    await second.nextSocket(0);
     expect(bare.calls.find((c) => c.name === "connectDone")!.info["localAddr"]).toBe("");
     await second.client.disconnect();
     await again.catch(() => {});
@@ -937,9 +949,9 @@ describe("what each milestone knows", () => {
   it("reports the puzzle, the resends and the server's public key at handshakeDone", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date", "performance"] });
     const { trace, calls } = recordingTrace();
-    const { client, sockets } = makeClient({ trace });
+    const { client, sockets, nextSocket } = makeClient({ trace });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     sockets[0]!.deliver(puzzlePacket(3));
     // The puzzle is answered a tick later, which the fake timers do not touch.
     await settle();
@@ -954,8 +966,7 @@ describe("what each milestone knows", () => {
     expect(info["puzzleDurationMs"]).toBeGreaterThanOrEqual(0);
     expect(info["resends"]).toBeGreaterThanOrEqual(1);
     expect(info["serverPublicKey"]).toBe(omega);
-    vi.useRealTimers();
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 
   it("reports puzzle level 0 and no resends when the server sent no puzzle", async () => {
@@ -974,9 +985,9 @@ describe("what each milestone knows", () => {
 
   it("reports the accepted nickname, talk power and initserver without its secrets", async () => {
     const { trace, calls } = recordingTrace();
-    const { client, sockets } = makeClient({ trace });
+    const { client, sockets, nextSocket } = makeClient({ trace });
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     deliverInitIV(client, sockets[0]!);
     deliverSession(
       client,
@@ -1012,9 +1023,9 @@ describe("what each milestone knows", () => {
   });
 
   it("reports the capability fields", async () => {
-    const { client, sockets } = makeClient();
+    const { client, sockets, nextSocket } = makeClient();
     const connecting = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     deliverInitIV(client, sockets[0]!);
     deliverSession(
       client,
@@ -1061,7 +1072,9 @@ describe("what each milestone knows", () => {
       "notifycliententerview clid=9 ctid=2 client_nickname=Other client_unique_identifier=y",
     );
     deliverSession(client, sockets[0]!, "channellistfinished");
-    await until(() => calls.some((c) => c.name === "welcomeDone"));
+    await vi.waitFor(() => expect(calls.some((c) => c.name === "welcomeDone")).toBe(true), {
+      interval: 5,
+    });
     expect(calls.find((c) => c.name === "welcomeDone")!.info).toMatchObject({
       channelID: asChannelID(5n),
       channels: 3,
@@ -1074,12 +1087,15 @@ describe("what each milestone knows", () => {
 describe("the end of a session", () => {
   /** Answer the goodbye the client sends, so that it is acknowledged. */
   function acknowledgeGoodbye(client: Client, socket: FakeSocket): () => Promise<void> {
-    let returnCode: string | undefined;
+    const sent = deferred<string>();
     onSentLine((_, text) => {
-      if (text.startsWith("clientdisconnect")) returnCode = /return_code=(\S+)/.exec(text)?.[1];
+      if (text.startsWith("clientdisconnect")) {
+        const rc = /return_code=(\S+)/.exec(text)?.[1];
+        if (rc !== undefined) sent.resolve(rc);
+      }
     });
     return async () => {
-      await until(() => returnCode !== undefined);
+      const returnCode = await sent.promise;
       deliverSession(client, socket, `error id=0 msg=ok return_code=${returnCode}`);
       onSentLine(undefined);
     };
@@ -1124,18 +1140,18 @@ describe("the end of a session", () => {
     await connecting;
     await settle();
     calls.length = 0;
-    let saidGoodbye = false;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const saidGoodbye = deferred();
     onSentLine((_, text) => {
-      if (text.startsWith("clientdisconnect")) saidGoodbye = true;
+      if (text.startsWith("clientdisconnect")) saidGoodbye.resolve();
     });
 
-    const started = performance.now();
-    const leaving = client.disconnect({ signal: AbortSignal.timeout(5_000) });
-    await until(() => saidGoodbye);
+    const leaving = client.disconnect({ signal: new AbortController().signal });
+    await saidGoodbye.promise;
     onSentLine(undefined);
     deliverSession(client, sockets[0]!, `notifyclientleftview cfid=1 ctid=0 reasonid=8 clid=7`);
+    // Resolves immediately on notifyclientleftview without advancing the 1 s goodbye timeout.
     await leaving;
-    expect(performance.now() - started).toBeLessThan(1_000);
     expect(calls[1]!.info).toMatchObject({ acknowledged: true });
   });
 
@@ -1149,7 +1165,10 @@ describe("the end of a session", () => {
     await connecting;
     await settle();
     calls.length = 0;
-    await client.disconnect({ signal: AbortSignal.timeout(20) });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const leaving = client.disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await leaving;
     expect(calls.map((c) => c.name)).toEqual(["disconnectStart", "disconnectDone", "sessionEnd"]);
     expect(calls[1]!.info).toMatchObject({ acknowledged: false });
     // sessionEnd came before the disconnected event was delivered.
@@ -1158,11 +1177,11 @@ describe("the end of a session", () => {
 
   it("does not call disconnectStart when there is no session, and reports no sessionEnd", async () => {
     const { trace, calls } = recordingTrace();
-    const { client } = makeClient({ trace });
+    const { client, nextSocket } = makeClient({ trace });
     await client.disconnect();
     const connecting = client.connect();
     connecting.catch(() => {});
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     await client.disconnect();
     await connecting.catch(() => {});
     const names = calls.map((c) => c.name);
@@ -1184,7 +1203,9 @@ describe("the end of a session", () => {
     await settle();
     const before = calls.length;
     sockets[0]!.close();
-    await until(() => calls.some((c) => c.name === "reconnectScheduled"));
+    await vi.waitFor(() => expect(calls.some((c) => c.name === "reconnectScheduled")).toBe(true), {
+      interval: 5,
+    });
     const after = calls.slice(before).map((c) => c.name);
     expect(after).toEqual(["sessionEnd", "reconnectScheduled"]);
     const end = calls[before]!.info;
@@ -1205,7 +1226,9 @@ describe("the end of a session", () => {
     await handshake(client, sockets);
     await connecting;
     sockets[0]!.close();
-    await until(() => calls.some((c) => c.name === "reconnectStopped"));
+    await vi.waitFor(() => expect(calls.some((c) => c.name === "reconnectStopped")).toBe(true), {
+      interval: 5,
+    });
     const stopped = calls.find((c) => c.name === "reconnectStopped")!.info;
     expect(stopped["attempts"]).toBe(0);
     expect(stopped["cause"]).toBeInstanceOf(Error);
@@ -1222,17 +1245,22 @@ describe("the end of a session", () => {
     await handshake(client, sockets);
     await connecting;
     sockets[0]!.close();
-    await until(() => calls.some((c) => c.name === "reconnectScheduled"));
+    await vi.waitFor(() => expect(calls.some((c) => c.name === "reconnectScheduled")).toBe(true), {
+      interval: 5,
+    });
     await client.disconnect();
-    await until(() => calls.some((c) => c.name === "reconnectStopped"));
+    await vi.waitFor(() => expect(calls.some((c) => c.name === "reconnectStopped")).toBe(true), {
+      interval: 5,
+    });
     const stopped = calls.find((c) => c.name === "reconnectStopped")!.info;
     expect(stopped["attempts"]).toBe(0);
     expect(stopped["cause"]).toBeUndefined();
   });
 
   it("reports exactly one sessionEnd per session", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { trace, calls } = recordingTrace();
-    const { client, sockets } = makeClient({
+    const { client, sockets, nextSocket } = makeClient({
       trace,
       reconnect: { backoff: { initialDelayMs: 20, maxDelayMs: 20, jitter: 0 } },
     });
@@ -1240,11 +1268,14 @@ describe("the end of a session", () => {
     await handshake(client, sockets);
     await connecting;
     sockets[0]!.close();
-    await until(() => sockets.length === 2);
+    await settle();
+    await vi.advanceTimersByTimeAsync(20);
+    await nextSocket(1);
     await handshake(client, sockets, 1);
-    await until(() => client.status === "connected");
+    await settle();
+    expect(client.status).toBe("connected");
     // The server's kick, then the goodbye of a client that is already gone.
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
+    await client.disconnect({ signal: AbortSignal.abort() });
     await client.disconnect().catch(() => {});
     await settle();
     const ends = calls.filter((c) => c.name === "sessionEnd");
@@ -1263,7 +1294,9 @@ describe("the end of a session", () => {
       sockets[0]!,
       "notifyclientleftview clid=7 reasonid=5 reasonmsg=bye invokerid=2 invokername=Admin invokeruid=x",
     );
-    await until(() => calls.some((c) => c.name === "sessionEnd"));
+    await vi.waitFor(() => expect(calls.some((c) => c.name === "sessionEnd")).toBe(true), {
+      interval: 5,
+    });
     await client.disconnect().catch(() => {});
     expect(calls.filter((c) => c.name === "sessionEnd")).toHaveLength(1);
     expect(calls.find((c) => c.name === "sessionEnd")!.info["error"]).toBeInstanceOf(Error);
@@ -1359,7 +1392,10 @@ describe("the connection info request", () => {
     await handshake(client, sockets);
     await connecting;
     deliverSession(client, sockets[0]!, "notifyconnectioninforequest");
-    await until(() => lines.some((l) => l.startsWith("setconnectioninfo")));
+    await vi.waitFor(
+      () => expect(lines.some((l) => l.startsWith("setconnectioninfo"))).toBe(true),
+      { interval: 5 },
+    );
     onSentLine(undefined);
 
     const answer = parseCommand(lines.find((l) => l.startsWith("setconnectioninfo"))!)!.params;
@@ -1386,7 +1422,10 @@ describe("the connection info request", () => {
 
     const first = getClientConnectionInfo(client, asClientID(192));
     const second = getClientConnectionInfo(client, asClientID(193));
-    await until(() => lines.filter((l) => l.startsWith("getconnectioninfo")).length === 2);
+    await vi.waitFor(
+      () => expect(lines.filter((l) => l.startsWith("getconnectioninfo"))).toHaveLength(2),
+      { interval: 5 },
+    );
     deliverSession(client, sockets[0]!, `error id=0 msg=ok return_code=${rcOf(0)}`);
     deliverSession(client, sockets[0]!, row(192));
     deliverSession(client, sockets[0]!, row(193));

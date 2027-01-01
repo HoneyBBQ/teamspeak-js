@@ -12,7 +12,7 @@
  * Opt-in, like the other query suites: see `src/query/integration.test.ts`.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   GroupAutoUpdateType,
   GroupType,
@@ -65,7 +65,7 @@ import {
   type ServerGroupID,
 } from "@honeybbq/teamspeak";
 import type { Client } from "@honeybbq/teamspeak/client";
-import { KINDS, LiveSession, SKIP, pauseAfterSshTests, sleep, stamp } from "../../helpers/live.js";
+import { KINDS, LiveSession, SKIP, pauseAfterSshTests, stamp } from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
 pauseAfterSshTests();
@@ -447,9 +447,13 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
             expect(made.map(String).sort(compareText)).toEqual(
               rules.map((r) => String(r.id)).sort(compareText),
             );
-          await sleep(500);
-          const left = (await listClients(session.first())).map((c) => c.nickname);
-          for (const t of targets) expect(left).not.toContain(t.nickname);
+          await vi.waitFor(
+            async () => {
+              const left = (await listClients(session.first())).map((c) => c.nickname);
+              for (const t of targets) expect(left).not.toContain(t.nickname);
+            },
+            { timeout: 10_000, interval: 250 },
+          );
         } finally {
           await removeBansFor(reason);
           for (const t of targets) await t.client.disconnect().catch(() => {});

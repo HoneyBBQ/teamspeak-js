@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   ServerExtension,
   ServerFamily,
@@ -19,20 +19,13 @@ import {
 
 const CID = asChannelID(1n);
 
-const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => {
-  while (cleanups.length > 0) {
-    await cleanups.pop()!().catch(() => {});
-  }
-});
-
 async function startHttpServer(
   handler: RequestListener,
 ): Promise<{ readonly url: string; readonly port: number; readonly server: Server }> {
   const server = createServer(handler);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  cleanups.push(async () => {
+  onTestFinished(async () => {
     const closed = once(server, "close");
     server.close();
     await closed;

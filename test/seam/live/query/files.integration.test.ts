@@ -14,7 +14,7 @@
 
 import { connect } from "node:net";
 import { Readable } from "node:stream";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   GroupType,
   asIconID,
@@ -58,8 +58,8 @@ import {
   LiveSession,
   SKIP,
   pauseAfterSshTests,
-  sleep,
   stamp,
+  withTimeout,
   type Kind,
 } from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
@@ -218,41 +218,39 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
           const held = await startUpload(cid, name, 100_000, 10_000);
           try {
             // The server lists the transfer once it has read the key.
-            const deadline = Date.now() + 10_000;
-            let seen = (await listActiveTransfers(admin())).find((t) => name.endsWith(t.name));
-            while (seen === undefined && Date.now() < deadline) {
-              await sleep(200);
-              seen = (await listActiveTransfers(admin())).find((t) => name.endsWith(t.name));
-            }
-            expect(seen, "the held transfer is listed").toBeDefined();
+            const seen = await vi.waitFor(
+              async () => {
+                const found = (await listActiveTransfers(admin())).find((t) =>
+                  name.endsWith(t.name),
+                );
+                expect(found, "the held transfer is listed").toBeDefined();
+                return found!;
+              },
+              { timeout: 10_000, interval: 200 },
+            );
             expect(seen).toMatchObject({ clientID: owner.clientID, size: 100_000n });
-            expect(seen!.sizeDone).toBeLessThan(100_000n);
+            expect(seen.sizeDone).toBeLessThan(100_000n);
 
             // Only the client that owns the transfer stops it here. A stop sent over
             // ServerQuery for another client's transfer does nothing on TS3, and on
             // TS6 (6.0.0-beta13.1) it crashed the server on
             // each of the three tries, so it is not sent.
-            await stopFileTransfer(owner, seen!.serverFileTransferID, { removePartialFile: true });
+            await stopFileTransfer(owner, seen.serverFileTransferID, { removePartialFile: true });
             expect(
-              await Promise.race([held.closed, sleep(5_000).then(() => false)]),
+              await withTimeout(held.closed, 5_000).catch(() => false),
               "the server closed the data connection",
             ).toBe(true);
-            const gone = Date.now() + 10_000;
-            while (Date.now() < gone) {
-              if (
-                !(await listActiveTransfers(admin())).some(
-                  (t) => t.serverFileTransferID === seen!.serverFileTransferID,
-                )
-              )
-                break;
-              await sleep(200);
-            }
-            expect(
-              (await listActiveTransfers(admin())).some(
-                (t) => t.serverFileTransferID === seen!.serverFileTransferID,
-              ),
-              "the stopped transfer is no longer listed",
-            ).toBe(false);
+            await vi.waitFor(
+              async () => {
+                expect(
+                  (await listActiveTransfers(admin())).some(
+                    (t) => t.serverFileTransferID === seen.serverFileTransferID,
+                  ),
+                  "the stopped transfer is no longer listed",
+                ).toBe(false);
+              },
+              { timeout: 10_000, interval: 200 },
+            );
             expect((await listFiles(admin(), cid, "/")).map((f) => `/${f.name}`)).not.toContain(
               name,
             );

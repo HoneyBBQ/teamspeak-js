@@ -15,6 +15,8 @@ import {
   FakeSocket,
   completeCryptoInit,
   datagram,
+  deferred,
+  fakeSocketFactory,
   plainPacket,
   sessionPacket,
   s2cHeader,
@@ -24,10 +26,11 @@ import type { ClientOptions } from "./types.js";
 const identity = generateIdentitySync(0);
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
-async function until(condition: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !condition(); i++) await new Promise((r) => setTimeout(r, 2));
-  expect(condition()).toBe(true);
-}
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  onSentLine(undefined);
+});
 
 /** A socket whose connect() completes only when the test says so. */
 class SlowSocket extends FakeSocket {
@@ -59,35 +62,40 @@ function packet(type: PacketType, data: Uint8Array): Packet {
 async function connected(
   options: ClientOptions = {},
 ): Promise<{ client: Client; socket: FakeSocket }> {
-  let socket: FakeSocket | undefined;
-  const client = clientOn(() => (socket = new FakeSocket()), options);
+  const { socketFactory, nextSocket } = fakeSocketFactory();
+  const client = clientOn(socketFactory, options);
   const connecting = client.connect();
-  await until(() => clientInternals(client).handler.isOpen);
+  const socket = await nextSocket(0);
   completeCryptoInit(clientInternals(client).crypt);
   clientInternals(client).clid = 5;
   clientInternals(client).markConnected();
   await connecting;
-  return { client, socket: socket! };
+  return { client, socket };
 }
 
 describe("connect() interrupted", () => {
   it("never starts a socket that finishes connecting after disconnect()", async () => {
-    let socket: SlowSocket | undefined;
-    const client = clientOn(() => (socket = new SlowSocket()));
+    const created = deferred<SlowSocket>();
+    const client = clientOn(() => {
+      const s = new SlowSocket();
+      created.resolve(s);
+      return s;
+    });
     const connectedEvents: unknown[] = [];
     client.on("connected", () => connectedEvents.push(true));
 
     const connecting = client.connect();
     connecting.catch(() => {}); // asserted below, after the socket finishes
-    await until(() => socket !== undefined);
+    const socket = await created.promise;
+    await Promise.resolve();
     await client.disconnect();
-    socket!.finishConnecting();
+    socket.finishConnecting();
     await settle();
 
     await expect(connecting).rejects.toBeInstanceOf(NotConnectedError);
-    expect(socket!.closed).toBe(true);
+    expect(socket.closed).toBe(true);
     // No Init1 went out: the handshake never began.
-    expect(socket!.sent).toEqual([]);
+    expect(socket.sent).toEqual([]);
     expect(clientInternals(client).handler.isOpen).toBe(false);
     expect(connectedEvents).toEqual([]);
   });
@@ -103,18 +111,23 @@ describe("connect() interrupted", () => {
   });
 
   it("stops at the signal while the socket is still connecting", async () => {
-    let socket: SlowSocket | undefined;
-    const client = clientOn(() => (socket = new SlowSocket()));
+    const created = deferred<SlowSocket>();
+    const client = clientOn(() => {
+      const s = new SlowSocket();
+      created.resolve(s);
+      return s;
+    });
     const controller = new AbortController();
     const connecting = client.connect({ signal: controller.signal });
-    await until(() => socket !== undefined);
+    const socket = await created.promise;
+    await Promise.resolve();
     const reason = new Error("gave up");
     controller.abort(reason);
 
     await expect(connecting).rejects.toBe(reason);
-    expect(socket!.closed).toBe(true);
-    socket!.finishConnecting();
-    expect(socket!.sent).toEqual([]);
+    expect(socket.closed).toBe(true);
+    socket.finishConnecting();
+    expect(socket.sent).toEqual([]);
   });
 
   it("does not announce a handshake that completes after disconnect()", async () => {
@@ -131,25 +144,24 @@ describe("connect() interrupted", () => {
 
 describe("connect() during disconnect()", () => {
   it("waits for the goodbye, then connects on a new socket", async () => {
-    const sockets: FakeSocket[] = [];
-    const client = clientOn(() => {
-      const socket = new FakeSocket();
-      sockets.push(socket);
-      return socket;
-    });
+    const { sockets, socketFactory, nextSocket } = fakeSocketFactory();
+    const client = clientOn(socketFactory);
     const first = client.connect();
-    await until(() => clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     clientInternals(client).markConnected();
     await first;
 
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const events: string[] = [];
     client.on("disconnected", (e) => events.push(`disconnected:${e.error?.name ?? "-"}`));
     // The fake server never acknowledges the goodbye, so it waits its second.
     const leaving = client.disconnect();
     await settle();
     const reconnecting = client.connect();
+    expect(sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
     await leaving;
-    await until(() => sockets.length === 2 && clientInternals(client).handler.isOpen);
+    await nextSocket(1);
     expect(sockets[0]!.closed).toBe(true);
     expect(sockets[1]!.closed).toBe(false);
     expect(client.status).toBe("connecting");
@@ -158,16 +170,19 @@ describe("connect() during disconnect()", () => {
     await reconnecting;
     await settle();
     expect(events).toEqual(["disconnected:-"]);
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 
   it("rejects when disconnect() is called again during the wait", async () => {
     const { client } = await connected();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const leaving = client.disconnect();
     await settle();
     const reconnecting = client.connect();
     const again = client.disconnect();
-    await expect(reconnecting).rejects.toBeInstanceOf(NotConnectedError);
+    const rejected = expect(reconnecting).rejects.toBeInstanceOf(NotConnectedError);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await rejected;
     await Promise.all([leaving, again]);
     expect(client.status).toBe("disconnected");
   });
@@ -228,12 +243,12 @@ describe("sending without a connection", () => {
   // The socket is open while connecting, but before crypto init a command
   // would go out under the public dummy key, a channel password with it.
   it("refuses everything while the handshake is still running, and sends nothing", async () => {
-    let socket: FakeSocket | undefined;
-    const client = clientOn(() => (socket = new FakeSocket()));
+    const { socketFactory, nextSocket } = fakeSocketFactory();
+    const client = clientOn(socketFactory);
     const connecting = client.connect();
     connecting.catch(() => {});
-    await until(() => clientInternals(client).handler.isOpen);
-    const before = socket!.sent.length;
+    const socket = await nextSocket(0);
+    const before = socket.sent.length;
 
     await expect(client.exec("clientmove clid=1 cid=2 cpw=SECRETHASH")).rejects.toBeInstanceOf(
       NotConnectedError,
@@ -244,29 +259,30 @@ describe("sending without a connection", () => {
     expect(() =>
       client.sendWhisper(new Uint8Array(4), { clients: [asClientID(1)] }, Codec.OpusVoice),
     ).toThrow(NotConnectedError);
-    expect(socket!.sent.length).toBe(before);
+    expect(socket.sent.length).toBe(before);
     await client.disconnect();
   });
 });
 
 describe("disconnect() while connecting", () => {
-  afterEach(() => onSentLine(undefined));
-
   it("says goodbye from a connecting client only once clientinit is out", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     for (const [cryptoInit, expected] of [
       [true, 1],
       [false, 0],
     ] as const) {
-      let socket: FakeSocket | undefined;
-      const client = clientOn(() => (socket = new FakeSocket()));
+      const { socketFactory, nextSocket } = fakeSocketFactory();
+      const client = clientOn(socketFactory);
       const sent: string[] = [];
       onSentLine((_c, line) => void sent.push(line));
       const connecting = client.connect();
       connecting.catch(() => {});
-      await until(() => clientInternals(client).handler.isOpen);
+      const socket = await nextSocket(0);
       if (cryptoInit) completeCryptoInit(clientInternals(client).crypt);
       expect(socket).toBeDefined();
-      await client.disconnect({ signal: AbortSignal.timeout(20) });
+      const leaving = client.disconnect();
+      if (cryptoInit) await vi.advanceTimersByTimeAsync(1_000);
+      await leaving;
       expect(sent.filter((l) => l.startsWith("clientdisconnect "))).toHaveLength(expected);
     }
   });
@@ -351,39 +367,35 @@ describe("voice delivery", () => {
 
   it("reports the drops since the last warning, not since the start", async () => {
     vi.useFakeTimers({ toFake: ["Date", "performance"] });
-    try {
-      const counts: unknown[] = [];
-      const logger: Logger = {
-        debug() {},
-        info() {},
-        warn: (msg, fields) => {
-          if (msg.startsWith("voice dropped"))
-            counts.push((fields as { dropped?: number } | undefined)?.dropped);
-        },
-        error() {},
-      };
-      const { client } = await connected({ logger });
-      let heard = 0;
-      client.on("voiceData", () => heard++);
-      const frame = Uint8Array.of(0, 1, 0, 9, Codec.OpusVoice, 1, 2, 3);
-      const burst = async (): Promise<void> => {
-        for (let i = 0; i < 1000; i++)
-          clientInternals(client).handler.onPacket?.(packet(PacketType.Voice, frame));
-        await settle();
-      };
+    const counts: unknown[] = [];
+    const logger: Logger = {
+      debug() {},
+      info() {},
+      warn: (msg, fields) => {
+        if (msg.startsWith("voice dropped"))
+          counts.push((fields as { dropped?: number } | undefined)?.dropped);
+      },
+      error() {},
+    };
+    const { client } = await connected({ logger });
+    let heard = 0;
+    client.on("voiceData", () => heard++);
+    const frame = Uint8Array.of(0, 1, 0, 9, Codec.OpusVoice, 1, 2, 3);
+    const burst = async (): Promise<void> => {
+      for (let i = 0; i < 1000; i++)
+        clientInternals(client).handler.onPacket?.(packet(PacketType.Voice, frame));
+      await settle();
+    };
 
-      await burst();
-      const firstDropped = 1000 - heard;
-      vi.advanceTimersByTime(11_000);
-      await burst();
+    await burst();
+    const firstDropped = 1000 - heard;
+    vi.advanceTimersByTime(11_000);
+    await burst();
 
-      // The first report comes with the first drop; the second counts the rest
-      // of that burst and the first drop of the next.
-      expect(counts).toEqual([1, firstDropped]);
-      await client.disconnect({ signal: AbortSignal.timeout(1) });
-    } finally {
-      vi.useRealTimers();
-    }
+    // The first report comes with the first drop; the second counts the rest
+    // of that burst and the first drop of the next.
+    expect(counts).toEqual([1, firstDropped]);
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 });
 
@@ -508,77 +520,71 @@ describe("voice event fields", () => {
   });
 
   it("reports every drop, even those of a burst that ends inside the report interval", async () => {
-    try {
-      const counts: number[] = [];
-      const logger: Logger = {
-        debug() {},
-        info() {},
-        warn: (msg, fields) => {
-          if (msg.startsWith("voice dropped")) counts.push((fields as { dropped: number }).dropped);
-        },
-        error() {},
-      };
-      const { client } = await connected({ logger });
-      vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
-      let heard = 0;
-      client.on("voiceData", () => heard++);
-      const handler = clientInternals(client).handler;
-      for (let i = 0; i < 1000; i++) handler.onPacket?.(packet(PacketType.Voice, frame(i, 9, 1)));
-      await settle();
-      const dropped = 1000 - heard;
+    const counts: number[] = [];
+    const logger: Logger = {
+      debug() {},
+      info() {},
+      warn: (msg, fields) => {
+        if (msg.startsWith("voice dropped")) counts.push((fields as { dropped: number }).dropped);
+      },
+      error() {},
+    };
+    const { client } = await connected({ logger });
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    let heard = 0;
+    client.on("voiceData", () => heard++);
+    const handler = clientInternals(client).handler;
+    for (let i = 0; i < 1000; i++) handler.onPacket?.(packet(PacketType.Voice, frame(i, 9, 1)));
+    await settle();
+    const dropped = 1000 - heard;
 
-      // The first drop is reported at once; the rest of the burst is still owed.
-      expect(counts).toEqual([1]);
-      vi.advanceTimersByTime(10_001);
-      expect(counts).toEqual([1, dropped - 1]);
-      expect(counts.reduce((a, b) => a + b, 0)).toBe(dropped);
-      await client.disconnect({ signal: AbortSignal.timeout(1) });
-    } finally {
-      vi.useRealTimers();
-    }
+    // The first drop is reported at once; the rest of the burst is still owed.
+    expect(counts).toEqual([1]);
+    vi.advanceTimersByTime(10_001);
+    expect(counts).toEqual([1, dropped - 1]);
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(dropped);
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 
   it("reports the drops a session still owes when it ends, and none after", async () => {
-    try {
-      const counts: number[] = [];
-      const logger: Logger = {
-        debug() {},
-        info() {},
-        warn: (msg, fields) => {
-          if (msg.startsWith("voice dropped")) counts.push((fields as { dropped: number }).dropped);
-        },
-        error() {},
-      };
-      const { client } = await connected({ logger });
-      vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
-      let heard = 0;
-      client.on("voiceData", () => heard++);
-      const handler = clientInternals(client).handler;
-      for (let i = 0; i < 1000; i++) handler.onPacket?.(packet(PacketType.Voice, frame(i, 9, 1)));
-      await settle();
-      const dropped = 1000 - heard;
-      expect(counts).toEqual([1]);
+    const counts: number[] = [];
+    const logger: Logger = {
+      debug() {},
+      info() {},
+      warn: (msg, fields) => {
+        if (msg.startsWith("voice dropped")) counts.push((fields as { dropped: number }).dropped);
+      },
+      error() {},
+    };
+    const { client } = await connected({ logger });
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    let heard = 0;
+    client.on("voiceData", () => heard++);
+    const handler = clientInternals(client).handler;
+    for (let i = 0; i < 1000; i++) handler.onPacket?.(packet(PacketType.Voice, frame(i, 9, 1)));
+    await settle();
+    const dropped = 1000 - heard;
+    expect(counts).toEqual([1]);
 
-      const done = client.disconnect({ signal: AbortSignal.timeout(1) });
-      vi.advanceTimersByTime(1);
-      await done;
-      expect(counts).toEqual([1, dropped - 1]);
-      vi.advanceTimersByTime(10_001);
-      expect(counts).toEqual([1, dropped - 1]);
-    } finally {
-      vi.useRealTimers();
-    }
+    await client.disconnect({ signal: AbortSignal.abort() });
+    expect(counts).toEqual([1, dropped - 1]);
+    vi.advanceTimersByTime(10_001);
+    expect(counts).toEqual([1, dropped - 1]);
   });
 });
 
 describe("reconnecting", () => {
   it("ends the loop with an error log when shouldRetry throws", async () => {
     const errors: string[] = [];
+    const logged = deferred();
     const logger: Logger = {
       debug() {},
       info() {},
       warn() {},
-      error: (msg) => errors.push(msg),
+      error: (msg) => {
+        errors.push(msg);
+        logged.resolve();
+      },
     };
     const { client } = await connected({
       logger,
@@ -590,7 +596,7 @@ describe("reconnecting", () => {
     });
     const leave = new TextEncoder().encode("notifyclientleftview clid=5 reasonid=11");
     clientInternals(client).handler.onPacket?.(packet(PacketType.Command, leave));
-    await until(() => errors.length > 0);
+    await logged.promise;
     expect(errors[0]).toMatch(/shouldRetry/);
   });
 });
@@ -623,19 +629,15 @@ describe("the idle timeout", () => {
     datagramFor: (client: Client, id: number) => Uint8Array,
   ): Promise<{ client: Client; dropped: Array<Error | undefined> }> {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date", "performance"] });
-    try {
-      const { client, socket } = await connected();
-      const dropped: Array<Error | undefined> = [];
-      client.on("disconnected", (e) => dropped.push(e.error));
-      for (let second = 1; second <= seconds; second++) {
-        if (second % 10 === 0) socket.deliver(datagramFor(client, second));
-        vi.advanceTimersByTime(1_000);
-      }
-      await settle();
-      return { client, dropped };
-    } finally {
-      vi.useRealTimers();
+    const { client, socket } = await connected();
+    const dropped: Array<Error | undefined> = [];
+    client.on("disconnected", (e) => dropped.push(e.error));
+    for (let second = 1; second <= seconds; second++) {
+      if (second % 10 === 0) socket.deliver(datagramFor(client, second));
+      vi.advanceTimersByTime(1_000);
     }
+    await settle();
+    return { client, dropped };
   }
 
   // Anyone can send datagrams that do not decrypt; they must not keep a
@@ -654,7 +656,7 @@ describe("the idle timeout", () => {
     );
     expect(client.status).toBe("connected");
     expect(dropped).toEqual([]);
-    await client.disconnect({ signal: AbortSignal.timeout(1) });
+    await client.disconnect({ signal: AbortSignal.abort() });
   });
 });
 
@@ -701,7 +703,7 @@ describe("one session after another", () => {
     clientInternals(client).handler.onClosed?.(new Error("gone"));
     const next = client.connect();
     next.catch(() => {});
-    await until(() => client.status === "connecting");
+    await vi.waitFor(() => expect(client.status).toBe("connecting"), { interval: 5 });
 
     // Heard while the old session was over and the new one not yet begun.
     expect(statusWhenHeard).toEqual(["disconnected"]);
@@ -709,10 +711,10 @@ describe("one session after another", () => {
   });
 
   it("delivers connected after connect() resolves, to a listener added then", async () => {
-    let socket: FakeSocket | undefined;
-    const client = clientOn(() => (socket = new FakeSocket()));
+    const { socketFactory, nextSocket } = fakeSocketFactory();
+    const client = clientOn(socketFactory);
     const connecting = client.connect();
-    await until(() => socket !== undefined && clientInternals(client).handler.isOpen);
+    await nextSocket(0);
     completeCryptoInit(clientInternals(client).crypt);
     clientInternals(client).markConnected();
     await connecting;
@@ -731,34 +733,37 @@ describe("the goodbye", () => {
   it("waits a second at most, however long the caller's signal allows", async () => {
     const { client } = await connected();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      let done = false;
-      const leaving = client
-        .disconnect({ signal: new AbortController().signal })
-        .then(() => (done = true));
-      await vi.advanceTimersByTimeAsync(990);
-      expect(done).toBe(false);
-      await vi.advanceTimersByTimeAsync(20);
-      await leaving;
-      expect(done).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
+    let done = false;
+    const leaving = client
+      .disconnect({ signal: new AbortController().signal })
+      .then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(990);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(20);
+    await leaving;
+    expect(done).toBe(true);
   });
 
   it("waits less when the caller's signal aborts sooner", async () => {
     const { client } = await connected();
-    const started = Date.now();
-    await client.disconnect({ signal: AbortSignal.timeout(20) });
-    expect(Date.now() - started).toBeLessThan(500);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const controller = new AbortController();
+    let done = false;
+    const leaving = client.disconnect({ signal: controller.signal }).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(done).toBe(false);
+    controller.abort();
+    await leaving;
+    expect(done).toBe(true);
   });
 });
 
 describe("address resolution", () => {
   // A custom resolver used to be bounded by nothing but the caller's signal.
   it("holds a custom resolver to the 10 s budget, then connects as given", async () => {
+    const { socketFactory, nextSocket } = fakeSocketFactory();
     let seen: AbortSignal | undefined;
-    const client = clientOn(() => new FakeSocket(), {
+    const client = clientOn(socketFactory, {
       resolver: {
         resolve: (_addr, options) => {
           seen = options?.signal;
@@ -767,18 +772,13 @@ describe("address resolution", () => {
       },
     });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let connecting: Promise<void>;
-    try {
-      connecting = client.connect();
-      connecting.catch(() => {});
-      await vi.advanceTimersByTimeAsync(9_990);
-      expect(seen?.aborted).toBe(false);
-      await vi.advanceTimersByTimeAsync(20);
-      expect(seen?.aborted).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-    await until(() => clientInternals(client).handler.isOpen);
+    const connecting = client.connect();
+    connecting.catch(() => {});
+    await vi.advanceTimersByTimeAsync(9_990);
+    expect(seen?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(seen?.aborted).toBe(true);
+    await nextSocket(0);
     expect(client.status).toBe("connecting");
     await client.disconnect();
     await expect(connecting).rejects.toBeInstanceOf(NotConnectedError);

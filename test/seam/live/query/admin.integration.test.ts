@@ -12,7 +12,7 @@
  * Opt-in, like the other query suites: see `src/query/integration.test.ts`.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deleteQueryLogin, listQueryLogins, type QueryLogin } from "@honeybbq/teamspeak/query";
 import { setQueryLogin } from "@honeybbq/teamspeak/client";
 import {
@@ -72,7 +72,6 @@ import {
   LiveSession,
   SKIP,
   pauseAfterSshTests,
-  sleep,
   stamp,
   type Kind,
 } from "../../helpers/live.js";
@@ -159,15 +158,15 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
             "a ban names the address",
           ).toBe(true);
           // The ban removes the client from the server.
-          const gone = await (async () => {
-            const deadline = Date.now() + 10_000;
-            while (Date.now() < deadline) {
-              if (!(await listClients(admin())).some((c) => c.id === clid)) return true;
-              await sleep(250);
-            }
-            return false;
-          })();
-          expect(gone, "the banned client left the client list").toBe(true);
+          await vi.waitFor(
+            async () => {
+              expect(
+                (await listClients(admin())).some((c) => c.id === clid),
+                "the banned client left the client list",
+              ).toBe(false);
+            },
+            { timeout: 10_000, interval: 250 },
+          );
         } finally {
           await leave(voice);
           for (const ban of await added()) await deleteBan(admin(), ban.id).catch(() => {});
@@ -315,14 +314,16 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
         const marker = stamp("ts-js-log");
         await addLog(admin(), LogLevel.Info, marker);
         // The newest lines first; the server may take a moment to flush.
-        const deadline = Date.now() + 10_000;
-        let line: string | undefined;
-        while (line === undefined && Date.now() < deadline) {
-          const page = await viewLog(admin(), { reverse: true, lines: 100 });
-          line = page.lines.find((l) => l.includes(marker));
-          if (line === undefined) await sleep(250);
-        }
-        expect(line, "the line the server logged").toBeDefined();
+        await vi.waitFor(
+          async () => {
+            const page = await viewLog(admin(), { reverse: true, lines: 100 });
+            expect(
+              page.lines.find((l) => l.includes(marker)),
+              "the line the server logged",
+            ).toBeDefined();
+          },
+          { timeout: 10_000, interval: 250 },
+        );
         const page = await viewLog(admin(), { reverse: true, lines: 1 });
         expect(page.fileSize).toBeGreaterThan(0);
       }, 60_000);

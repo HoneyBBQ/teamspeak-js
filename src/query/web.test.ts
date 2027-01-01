@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ErrorCode,
   Reason,
@@ -19,6 +19,10 @@ import { QueryClient } from "./client.js";
 import { GuestAccessError } from "./errors.js";
 import { WebQueryHttpError, WebQueryTransport, webQuery } from "./web.js";
 import type { QueryTransport } from "./transport.js";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 /**
  * A client over a WebQuery transport, connected: this is how the built-in
@@ -311,27 +315,36 @@ describe("WebQueryTransport", () => {
   });
 
   it("honours the timeout while the request is in flight", async () => {
+    vi.useFakeTimers();
+    let markInFlight!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      markInFlight = resolve;
+    });
     // `version` and `whoami` answered, so the connection is made; everything
     // after them hangs.
-    const hang = ((url: string) =>
-      url.endsWith("/version") || url.endsWith("/whoami")
-        ? Promise.resolve(
-            new Response(
-              JSON.stringify({
-                body: [{ version: "3.13.8", client_id: "1" }],
-                status: { code: 0 },
-              }),
-              { status: 200 },
-            ),
-          )
-        : new Promise<Response>(() => {})) as unknown as typeof fetch;
+    const hang = ((url: string) => {
+      if (url.endsWith("/version") || url.endsWith("/whoami")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              body: [{ version: "3.13.8", client_id: "1" }],
+              status: { code: 0 },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      markInFlight();
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
     const client = await webClient(
       new WebQueryTransport({ url: "http://h", apiKey: "K", fetch: hang }),
       [],
     );
-    await expect(client.exec("serverinfo", { timeoutMs: 10 })).rejects.toMatchObject({
-      name: "CommandTimeoutError",
-    });
+    const failure = client.exec("serverinfo", { timeoutMs: 10 }).catch((error: unknown) => error);
+    await inFlight;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await failure).toMatchObject({ name: "CommandTimeoutError" });
   });
 
   it("reaches a server over node:http when no fetch is given", async () => {
