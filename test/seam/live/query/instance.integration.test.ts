@@ -55,6 +55,7 @@ import {
   SERVER_FAMILY,
   STOP_INSTANCE,
   pauseAfterSshTests,
+  pollUntil,
   sleep,
   stamp,
   type Kind,
@@ -295,8 +296,7 @@ describe.skipIf(
 
       // The process is going: a connection with a session ends.
       if (kind !== "web") {
-        const deadline = Date.now() + 20_000;
-        while (client.status === ClientStatus.Connected && Date.now() < deadline) await sleep(200);
+        await pollUntil(() => client.status !== ClientStatus.Connected, 20_000, 200);
         expect(client.status).not.toBe(ClientStatus.Connected);
       }
       await sleep(2_000);

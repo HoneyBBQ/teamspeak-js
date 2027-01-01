@@ -18,30 +18,24 @@ import {
   kickClient,
   listBans,
 } from "@honeybbq/teamspeak";
-import type {
-  BanID,
-  ClientID,
-  ClientLeaveEvent,
-  DisconnectedEvent,
-  KickedEvent,
-  NotificationEvent,
-} from "@honeybbq/teamspeak";
+import type { BanID, ClientID, ClientLeaveEvent } from "@honeybbq/teamspeak";
 import { Client } from "@honeybbq/teamspeak/client";
 import { RemovedError } from "@honeybbq/teamspeak/client";
 import { generateIdentitySync } from "@honeybbq/teamspeak/client";
 import {
   CONNECT_TIMEOUT_MS,
   DEFAULT_CHANNEL,
+  EVENT_TIMEOUT_MS,
   KINDS,
   LiveSession,
   SERVER_PASSWORD,
   SKIP,
   VOICE_ADDR,
   connectVoice as openVoiceClient,
+  nextEvent,
   pauseAfterSshTests,
   pollUntil,
   stamp,
-  withTimeout,
 } from "../../helpers/live.js";
 import type { QueryClient } from "@honeybbq/teamspeak/query";
 import { shouldSkip } from "../../strict-skip.js";
@@ -50,22 +44,8 @@ const EVENT_KIND = KINDS.find((k) => k === "tcp" || k === "ssh");
 
 pauseAfterSshTests();
 
-function waitForLeave(
-  source: {
-    on(event: "clientLeave", listener: (e: ClientLeaveEvent) => void): () => void;
-  },
-  clientID: number,
-): Promise<ClientLeaveEvent> {
-  return withTimeout(
-    new Promise<ClientLeaveEvent>((resolve) => {
-      const off = source.on("clientLeave", (event) => {
-        if (event.clientID === clientID) {
-          off();
-          resolve(event);
-        }
-      });
-    }),
-  );
+function waitForLeave(source: Client | QueryClient, clientID: number): Promise<ClientLeaveEvent> {
+  return nextEvent(source, "clientLeave", (event) => event.clientID === clientID, EVENT_TIMEOUT_MS);
 }
 
 describe.skipIf(
@@ -96,35 +76,38 @@ describe.skipIf(
 
   function watchVictim(victim: Client) {
     const order: string[] = [];
-    const kicked = withTimeout(
-      new Promise<KickedEvent>((resolve) => {
-        victim.once("kicked", (e) => {
-          order.push("kicked");
-          resolve(e);
-        });
-      }),
+    const kicked = nextEvent(
+      victim,
+      "kicked",
+      () => {
+        order.push("kicked");
+        return true;
+      },
+      EVENT_TIMEOUT_MS,
     );
-    const disconnected = withTimeout(
-      new Promise<DisconnectedEvent>((resolve) => {
-        victim.once("disconnected", (e) => {
-          order.push("disconnected");
-          resolve(e);
-        });
-      }),
+    const disconnected = nextEvent(
+      victim,
+      "disconnected",
+      () => {
+        order.push("disconnected");
+        return true;
+      },
+      EVENT_TIMEOUT_MS,
     );
-    const notification = withTimeout(
-      new Promise<NotificationEvent>((resolve) => {
-        const off = victim.on("notification", (n) => {
-          if (
-            n.name === NotificationName.ClientLeftView &&
-            Number(n.params["clid"]) === victim.clientID
-          ) {
-            order.push("notification");
-            off();
-            resolve(n);
-          }
-        });
-      }),
+    const notification = nextEvent(
+      victim,
+      "notification",
+      (n) => {
+        if (
+          n.name === NotificationName.ClientLeftView &&
+          Number(n.params["clid"]) === victim.clientID
+        ) {
+          order.push("notification");
+          return true;
+        }
+        return false;
+      },
+      EVENT_TIMEOUT_MS,
     );
     return { order, kicked, disconnected, notification };
   }

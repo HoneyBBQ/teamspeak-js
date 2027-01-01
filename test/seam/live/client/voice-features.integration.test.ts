@@ -12,7 +12,7 @@
  */
 
 import { createSocket } from "node:dgram";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   Codec,
   GroupType,
@@ -443,18 +443,22 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
 
     it("connection info — a client answers the request with its own figures, and another reads them", async () => {
       // The keepalive round trip is measured once a pong has come back.
-      for (let i = 0; i < 120 && b.roundTrip === undefined; i++) await sleep(100);
+      await pollUntil(() => b.roundTrip !== undefined, 12_000, 100);
       const own = b.roundTrip;
       console.log("b's own round trip:", own);
       expect(own).toBeDefined();
 
       // The first ask makes the server ask b; b answers; poll until it arrives.
       await getClientConnectionInfo(a, idOf(b));
-      let info = await getClientConnectionInfo(a, idOf(b));
-      for (let i = 0; i < 30 && (info.pingMs <= 0 || info.sent.control.packets <= 0); i++) {
-        await sleep(100);
-        info = await getClientConnectionInfo(a, idOf(b));
-      }
+      const info = await vi.waitFor(
+        async () => {
+          const current = await getClientConnectionInfo(a, idOf(b));
+          expect(current.pingMs).toBeGreaterThan(0);
+          expect(current.sent.control.packets).toBeGreaterThan(0);
+          return current;
+        },
+        { timeout: 5_000, interval: 100 },
+      );
       console.log("b's info as read by a:", JSON.stringify(info));
       expect(info.id).toBe(idOf(b));
       expect(info.pingMs).toBeGreaterThan(0);

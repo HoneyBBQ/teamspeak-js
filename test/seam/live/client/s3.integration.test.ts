@@ -15,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import tls from "node:tls";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import {
   CommandTimeoutError,
@@ -350,16 +350,12 @@ describe.skipIf(shouldSkip(!S3_ADDR, "s3", "TEAMSPEAK_S3_ADDR is not set"))(
         ]).catch((e: unknown) => e);
         expect(error).toBeInstanceOf(S3TransferError);
         // The earlier rename was done all the same; the list catches up a moment later.
-        let listed: string[] = [];
-        for (
-          let attempt = 0;
-          attempt < 20 && !listed.includes(`${dir}/rename/batch/b2.txt`);
-          attempt++
-        ) {
-          await sleep(250);
-          listed = await paths(client, cid);
-        }
-        expect(listed).toContain(`${dir}/rename/batch/b2.txt`);
+        await vi.waitFor(
+          async () => {
+            expect(await paths(client, cid)).toContain(`${dir}/rename/batch/b2.txt`);
+          },
+          { timeout: 5_000, interval: 250 },
+        );
       });
     });
 

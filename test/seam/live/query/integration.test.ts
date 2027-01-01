@@ -27,7 +27,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it, expect, beforeAll, afterAll, type TestContext } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi, type TestContext } from "vitest";
 import {
   ClientStatus,
   ErrorCode,
@@ -101,11 +101,13 @@ import {
   sshQuery,
   webQuery,
   type QueryClientOptions,
+  type QueryEventMap,
 } from "@honeybbq/teamspeak/query";
 import { newSshKeyPair } from "../../helpers/ssh-keys.js";
 import {
   CONNECT_TIMEOUT_MS,
   DEFAULT_CHANNEL,
+  EVENT_TIMEOUT_MS,
   KINDS,
   LiveSession,
   PASSWORD_CHANNEL,
@@ -123,18 +125,15 @@ import {
   connectVoice,
   connectWithRetries,
   ensureKnownHosts,
+  nextEvent,
   optionsFor as baseOptionsFor,
   pauseAfterSshTests,
   probeSshKey,
+  sleep,
   withTimeout,
   type Kind,
 } from "../../helpers/live.js";
-import type {
-  ClientEnterEvent,
-  ClientMovedEvent,
-  KickedEvent,
-  TextMessageEvent,
-} from "@honeybbq/teamspeak";
+import type { ClientEnterEvent } from "@honeybbq/teamspeak";
 import { shouldSkip, strictSkip } from "../../strict-skip.js";
 
 const NOT_IN_API_KEY_SCOPE = ErrorCode.APIKeyOutOfScope;
@@ -273,32 +272,32 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
           await moveClient(joiner, joiner.clientID, alpha!.id);
         }
 
-        const moved = new Promise<ClientMovedEvent>((resolve) =>
-          client.on("clientMoved", (event) => {
-            // The move out of the way above can still be on its way: a second
-            // query client sees it after this listener is attached.
-            if (event.clientID === joiner.clientID && event.targetChannelID === me.channelID) {
-              resolve(event);
-            }
-          }),
+        const moved = nextEvent(
+          client,
+          "clientMoved",
+          // The move out of the way above can still be on its way: a second
+          // query client sees it after this listener is attached.
+          (event) => event.clientID === joiner.clientID && event.targetChannelID === me.channelID,
+          EVENT_TIMEOUT_MS,
         );
         await moveClient(joiner, joiner.clientID, me.channelID);
 
-        const move = await withTimeout(moved);
+        const move = await moved;
         expect(move, `${kind}: clientMoved`).toMatchObject({
           clientID: joiner.clientID,
           targetChannelID: me.channelID,
           reason: Reason.None,
         });
 
-        const message = new Promise<TextMessageEvent>((resolve) =>
-          client.on("textMessage", (event) => {
-            if (event.message.startsWith(`hello-${kind}`)) resolve(event);
-          }),
+        const message = nextEvent(
+          client,
+          "textMessage",
+          (event) => event.message.startsWith(`hello-${kind}`),
+          EVENT_TIMEOUT_MS,
         );
         await sendChannelMessage(joiner, `hello-${kind}`);
 
-        const text = await withTimeout(message);
+        const text = await message;
         expect(text, `${kind}: textMessage`).toMatchObject({
           message: `hello-${kind}`,
           invokerName: "ts-js-query-voice",
@@ -314,24 +313,29 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
     // which is why the client lists the ones already connected when it connects.
     it("receives a client entering as a typed event", async (ctx) => {
       for (const [kind, client] of eventClients(ctx)) {
-        const entered = new Promise<ClientEnterEvent>((resolve) =>
-          client.on("clientEnter", (info) => {
-            if (info.nickname === "ts-js-query-late") resolve(info);
-          }),
-        );
+        let offEnter: (() => void) | undefined;
+        const entered = new Promise<ClientEnterEvent>((resolve) => {
+          offEnter = client.on("clientEnter", (info) => {
+            if (info.nickname === "ts-js-query-late") {
+              offEnter?.();
+              resolve(info);
+            }
+          });
+        });
 
         const late = new Client(generateIdentitySync(8), VOICE_ADDR!, "ts-js-query-late", {
           serverPassword: SERVER_PASSWORD,
           defaultChannel: DEFAULT_CHANNEL,
         });
-        await late.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
         try {
+          await late.connect({ signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
           const info = await withTimeout(entered);
           expect(info.type, kind).toBe(0); // a voice client
           expect(info.uid, kind).not.toBe("");
           expect(info.channelID, kind).toBeGreaterThan(0n);
         } finally {
-          await late.disconnect();
+          offEnter?.();
+          await late.disconnect().catch(() => {});
         }
       }
     }, 60_000);
@@ -354,12 +358,12 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
           password: PASSWORD_CHANNEL_PASSWORD,
         });
 
-        const kicked = new Promise<KickedEvent>((resolve) => client.on("kicked", resolve));
+        const kicked = nextEvent(client, "kicked", undefined, EVENT_TIMEOUT_MS);
         await kickClient(client, me.clientID, Reason.KickChannel, {
           reasonMessage: `out-${kind}`,
         });
 
-        const event = await withTimeout(kicked);
+        const event = await kicked;
         expect(event, kind).toMatchObject({
           reason: Reason.KickChannel,
           reasonMessage: `out-${kind}`,
@@ -400,11 +404,11 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
           await moveClient(client, after.clientID, target!.id, {
             password: PASSWORD_CHANNEL_PASSWORD,
           });
-          const kicked = new Promise<KickedEvent>((resolve) => client.on("kicked", resolve));
+          const kicked = nextEvent(client, "kicked", undefined, EVENT_TIMEOUT_MS);
           await kickClient(client, after.clientID, Reason.KickChannel, {
             reasonMessage: `again-${kind}`,
           });
-          expect(await withTimeout(kicked), kind).toMatchObject({ reasonMessage: `again-${kind}` });
+          expect(await kicked, kind).toMatchObject({ reasonMessage: `again-${kind}` });
         } finally {
           await client.disconnect().catch(() => {});
         }
@@ -452,20 +456,20 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
         });
         const lines: string[] = [];
         transport.onLine = (line) => lines.push(line);
-        const until = async (done: () => boolean): Promise<void> => {
-          const limit = Date.now() + 10_000;
-          while (!done()) {
-            if (Date.now() > limit) throw new Error(`no answer; saw ${JSON.stringify(lines)}`);
-            await new Promise((r) => setTimeout(r, 10));
-          }
-        };
+        const until = (done: () => boolean): Promise<void> =>
+          vi.waitFor(
+            () => {
+              if (!done()) throw new Error(`no answer; saw ${JSON.stringify(lines)}`);
+            },
+            { timeout: 10_000, interval: 10 },
+          );
         try {
           await transport.send("use 1");
           await until(() => lines.some((l) => l.startsWith("error ")));
           lines.length = 0;
 
           await transport.send("");
-          await new Promise((r) => setTimeout(r, 1_000));
+          await sleep(1_000);
           expect(lines).toEqual([]);
 
           await transport.send("version");
@@ -832,86 +836,64 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
       const name = `ts-js-query-ev-${Date.now().toString(36)}`;
 
       /** Every receiving client's next event of `event` that `match` accepts. */
-      const everyone = (event: string, match: (payload: Record<string, unknown>) => boolean) =>
+      const everyone = <K extends keyof QueryEventMap>(
+        event: K,
+        match: (payload: QueryEventMap[K]) => boolean,
+      ): Promise<Array<QueryEventMap[K]>> =>
         Promise.all(
           receiving.map(([kind, client]) =>
-            withTimeout(
-              new Promise<Record<string, unknown>>((resolve) => {
-                const off = (
-                  client as unknown as {
-                    on(n: string, l: (p: Record<string, unknown>) => void): () => void;
-                  }
-                ).on(event, (payload) => {
-                  if (!match(payload)) return;
-                  off();
-                  resolve(payload);
-                });
-              }),
-            ).catch((error: unknown) => {
+            nextEvent(client, event, match, EVENT_TIMEOUT_MS).catch((error: unknown) => {
               throw new Error(`${kind}: ${event}: ${String(error)}`);
             }),
           ),
         );
-      const field = (payload: unknown, key: string): unknown =>
-        (payload as Record<string, unknown>)[key];
 
       let cid: ChannelID | undefined;
       try {
-        const madeEvents = everyone(
-          "channelCreated",
-          (e) =>
-            field(e, "channelID") !== undefined &&
-            (field(e, "changes") as { name?: string }).name === name,
-        );
+        const madeEvents = everyone("channelCreated", (e) => e.changes.name === name);
         cid = await createChannel(actor, { name, topic: "t1", isPermanent: true });
         const target = cid;
         for (const e of await madeEvents) {
-          expect(field(e, "channelID")).toBe(target);
-          expect(Object.keys(field(e, "changes") as object)).toEqual(
+          expect(e.channelID).toBe(target);
+          expect(Object.keys(e.changes)).toEqual(
             expect.arrayContaining(["name", "topic", "isPermanent", "order"]),
           );
         }
 
-        const edited = everyone("channelEdited", (e) => field(e, "channelID") === target);
+        const edited = everyone("channelEdited", (e) => e.channelID === target);
         await editChannel(actor, target, { topic: "t2" });
         for (const e of await edited) {
-          expect(Object.keys(field(e, "changes") as object)).toEqual(["topic"]);
-          expect(field(e, "reason")).toBe(Reason.ChannelEdit);
+          expect(Object.keys(e.changes)).toEqual(["topic"]);
+          expect(e.reason).toBe(Reason.ChannelEdit);
         }
 
-        const description = everyone(
-          "channelDescriptionChanged",
-          (e) => field(e, "channelID") === target,
-        );
+        const description = everyone("channelDescriptionChanged", (e) => e.channelID === target);
         await editChannel(actor, target, { description: "text" });
         await description;
 
-        const password = everyone(
-          "channelPasswordChanged",
-          (e) => field(e, "channelID") === target,
-        );
+        const password = everyone("channelPasswordChanged", (e) => e.channelID === target);
         await editChannel(actor, target, { password: "pw-ev" });
         await password;
-        const cleared = everyone("channelPasswordChanged", (e) => field(e, "channelID") === target);
+        const cleared = everyone("channelPasswordChanged", (e) => e.channelID === target);
         await editChannel(actor, target, { password: "" });
         await cleared;
 
-        const moved = everyone("channelMoved", (e) => field(e, "channelID") === target);
+        const moved = everyone("channelMoved", (e) => e.channelID === target);
         await moveChannel(actor, target, alpha, { order: 0n as ChannelID });
-        for (const e of await moved) expect(field(e, "parentID")).toBe(alpha);
+        for (const e of await moved) expect(e.parentID).toBe(alpha);
 
-        const deleted = everyone("channelDeleted", (e) => field(e, "channelID") === target);
+        const deleted = everyone("channelDeleted", (e) => e.channelID === target);
         await deleteChannel(actor, target, { force: true });
         cid = undefined;
         await deleted;
 
         const renamed = everyone(
           "serverEdited",
-          (e) => PropertyName.VirtualServerName in (field(e, "changes") as object),
+          (e) => PropertyName.VirtualServerName in e.changes,
         );
         await editServer(actor, { [PropertyName.VirtualServerName]: `${serverName} (ev)` });
         for (const e of await renamed) {
-          expect(field(e, "changes")).toEqual({
+          expect(e.changes).toEqual({
             [PropertyName.VirtualServerName]: `${serverName} (ev)`,
           });
         }
@@ -937,7 +919,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
         await updateClient(speaker, { isAway: true, awayMessage: "ev" });
         await sendPluginCommand(speaker, "ts-js-plug", "x", "server");
         await sendChatComposing(speaker, speaker.clientID);
-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        await sleep(2_000);
       } finally {
         for (const off of offs) off();
         await updateClient(speaker, { isAway: false, awayMessage: "" }).catch(() => {});

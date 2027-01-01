@@ -12,7 +12,7 @@
  *   source /tmp/ts3-fixture.env && pnpm vitest run src/query/audit-fields.integration.test.ts --reporter=verbose
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   GroupType,
   addPrivilegeKey,
@@ -111,19 +111,22 @@ async function makeChannel(
 function collect<T>(subscribe: (listener: (e: T) => void) => () => void): {
   items: T[];
   next: (match: (e: T) => boolean, ms?: number) => Promise<T>;
+  stop: () => void;
 } {
   const items: T[] = [];
-  subscribe((e) => items.push(e));
+  const stop = subscribe((e) => items.push(e));
   return {
     items,
-    async next(match, ms = 8_000) {
-      const until = Date.now() + ms;
-      for (;;) {
-        const found = items.find(match);
-        if (found !== undefined) return found;
-        if (Date.now() > until) throw new Error("the event did not arrive");
-        await sleep(20);
-      }
+    stop,
+    next(match, ms = 8_000) {
+      return vi.waitFor(
+        () => {
+          const found = items.find(match);
+          if (found === undefined) throw new Error("the event did not arrive");
+          return found;
+        },
+        { timeout: ms, interval: 20 },
+      );
     },
   };
 }
@@ -166,30 +169,39 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
       channels.push(target);
       const moves = collect<ClientMovedEvent>((l) => events.on("clientMoved", l));
       const leaves = collect<ClientLeaveEvent>((l) => events.on("clientLeave", l));
-      const homeID = plain.channelID;
-      await moveClient(privileged, plain.clientID, target);
-      const moved = await moves.next(
-        (e) => e.clientID === plain.clientID && e.targetChannelID === target,
-      );
-      console.log("move fromChannelID:", moved.fromChannelID, "family:", FAMILY);
-      // TS3 sends no cfid on a move; the roster says where the client was.
-      expect(moved.fromChannelID).toBe(BigInt(homeID));
+      try {
+        const homeID = plain.channelID;
+        await moveClient(privileged, plain.clientID, target);
+        const moved = await moves.next(
+          (e) => e.clientID === plain.clientID && e.targetChannelID === target,
+        );
+        console.log("move fromChannelID:", moved.fromChannelID, "family:", FAMILY);
+        // TS3 sends no cfid on a move; the roster says where the client was.
+        expect(moved.fromChannelID).toBe(BigInt(homeID));
 
-      await plain.disconnect();
-      const left = await leaves.next((e) => e.clientID === moved.clientID);
-      console.log("leave from/target:", left.fromChannelID, left.targetChannelID);
-      expect(left.fromChannelID).toBe(target);
-      expect(left.targetChannelID).toBe(0n);
-      plain = await openVoice("ts-js-afq");
+        await plain.disconnect();
+        const left = await leaves.next((e) => e.clientID === moved.clientID);
+        console.log("leave from/target:", left.fromChannelID, left.targetChannelID);
+        expect(left.fromChannelID).toBe(target);
+        expect(left.targetChannelID).toBe(0n);
+        plain = await openVoice("ts-js-afq");
+      } finally {
+        moves.stop();
+        leaves.stop();
+      }
     }, 60_000);
 
     it("a closed private chat reaches the voice client as clientChatClosed", async () => {
       const closed = collect<ClientChatClosedEvent>((l) => privileged.on("clientChatClosed", l));
-      await sendPrivateMessage(plain, privileged.clientID, "hi");
-      await sleep(300);
-      await closePrivateChat(plain, privileged.clientID);
-      const event = await closed.next((e) => e.clientID === plain.clientID);
-      expect(event.uid).toBe(plain.uid);
+      try {
+        await sendPrivateMessage(plain, privileged.clientID, "hi");
+        await sleep(300);
+        await closePrivateChat(plain, privileged.clientID);
+        const event = await closed.next((e) => e.clientID === plain.clientID);
+        expect(event.uid).toBe(plain.uid);
+      } finally {
+        closed.stop();
+      }
     }, 30_000);
 
     it("a talk request carries the time it was made", async () => {
@@ -202,15 +214,19 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
         clientID: number;
         changes: { talkRequestedAt?: Date | undefined };
       }>((l) => privileged.on("clientUpdated", l));
-      const before = Date.now();
-      await updateClient(plain, { isRequestingTalk: true, talkRequestMessage: "pls" });
-      const asked = await updates.next(
-        (e) => e.clientID === plain.clientID && e.changes.talkRequestedAt !== undefined,
-      );
-      const at = asked.changes.talkRequestedAt!.getTime();
-      console.log("talkRequestedAt:", asked.changes.talkRequestedAt);
-      expect(Math.abs(at - before)).toBeLessThan(10_000);
-      await updateClient(plain, { isRequestingTalk: false, talkRequestMessage: "" });
+      try {
+        const before = Date.now();
+        await updateClient(plain, { isRequestingTalk: true, talkRequestMessage: "pls" });
+        const asked = await updates.next(
+          (e) => e.clientID === plain.clientID && e.changes.talkRequestedAt !== undefined,
+        );
+        const at = asked.changes.talkRequestedAt!.getTime();
+        console.log("talkRequestedAt:", asked.changes.talkRequestedAt);
+        expect(Math.abs(at - before)).toBeLessThan(10_000);
+        await updateClient(plain, { isRequestingTalk: false, talkRequestMessage: "" });
+      } finally {
+        updates.stop();
+      }
     }, 30_000);
 
     it("a channel with a client has no empty time, an empty one has", async () => {
@@ -333,6 +349,7 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "query fixture is not provisione
           expect("fromChannelID" in record).toBe(false);
         }
       } finally {
+        seenByQuery.stop();
         await joiner.disconnect().catch(() => {});
       }
     }, 45_000);

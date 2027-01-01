@@ -11,7 +11,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
 import {
   GroupType,
   addPrivilegeKey,
@@ -38,6 +38,7 @@ import {
   webQuery,
   type QueryClientOptions,
   type QueryEventCategory,
+  type QueryEventMap,
   type SshHostKey,
 } from "@honeybbq/teamspeak/query";
 
@@ -107,7 +108,7 @@ const SSH_TEARDOWN_MS = 50;
 /** Register the pause after each test that an SSH run needs. Call it once per file. */
 export function pauseAfterSshTests(): void {
   afterEach(async () => {
-    if (KINDS.includes("ssh")) await new Promise((resolve) => setTimeout(resolve, SSH_TEARDOWN_MS));
+    if (KINDS.includes("ssh")) await sleep(SSH_TEARDOWN_MS);
   });
 }
 
@@ -141,39 +142,85 @@ export async function eventually(
 }
 
 /** Reject rather than hang when something expected never arrives. */
-export function withTimeout<T>(
+export async function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number = EVENT_TIMEOUT_MS,
+  message: string = "it did not arrive in time",
 ): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("it did not arrive in time")), timeoutMs),
-    ),
-  ]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-/** Resolve with the first `name` event on `client` accepted by `match`; reject after `timeoutMs`. */
+/** Resolve with the first `name` event on `source` accepted by `match`; reject after `timeoutMs`. */
 export function nextEvent<K extends keyof EventMap>(
-  client: Client,
+  source: Client,
   name: K,
-  match: (payload: EventMap[K]) => boolean = () => true,
+  match?: (payload: EventMap[K]) => boolean,
+  timeoutMs?: number,
+): Promise<EventMap[K]>;
+export function nextEvent<K extends keyof QueryEventMap>(
+  source: QueryClient,
+  name: K,
+  match?: (payload: QueryEventMap[K]) => boolean,
+  timeoutMs?: number,
+): Promise<QueryEventMap[K]>;
+export function nextEvent<K extends keyof QueryEventMap>(
+  source: Client | QueryClient,
+  name: K,
+  match?: (payload: QueryEventMap[K]) => boolean,
+  timeoutMs?: number,
+): Promise<QueryEventMap[K]>;
+export function nextEvent<K extends string, P>(
+  source: { on(name: K, listener: (payload: P) => void): () => void },
+  name: K,
+  match?: (payload: P) => boolean,
+  timeoutMs?: number,
+): Promise<P>;
+export function nextEvent(
+  source: { on(name: never, listener: never): () => void },
+  name: string,
+  match: (payload: never) => boolean = () => true,
   timeoutMs: number = 8_000,
-): Promise<EventMap[K]> {
+): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      off();
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let off: (() => void) | undefined;
+    const matches = match as (payload: unknown) => boolean;
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      timer = undefined;
+      off?.();
+      off = undefined;
+    };
+    off = source.on(
+      name as never,
+      ((payload: unknown) => {
+        if (settled || !matches(payload)) return;
+        settled = true;
+        cleanup();
+        resolve(payload);
+      }) as never,
+    );
+    if (settled) {
+      cleanup();
+      return;
+    }
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(new Error(`no ${name} event arrived`));
     }, timeoutMs);
-    const off = (client.on as (n: K, l: (p: EventMap[K]) => void) => () => void)(
-      name,
-      (payload) => {
-        if (!match(payload)) return;
-        clearTimeout(timer);
-        off();
-        resolve(payload);
-      },
-    );
   });
 }
 
@@ -481,13 +528,16 @@ export class LiveSession {
    * to ten seconds.
    */
   async databaseIDOf(nickname: string): Promise<ClientDBID> {
-    const deadline = Date.now() + EVENT_TIMEOUT_MS;
-    for (;;) {
-      const found = (await listClients(this.first())).find((c) => c.nickname === nickname);
-      if (found?.databaseID !== undefined) return found.databaseID;
-      if (Date.now() > deadline) throw new Error(`no client named ${nickname} on the list`);
-      await sleep(250);
-    }
+    return vi.waitFor(
+      async () => {
+        const found = (await listClients(this.first())).find((c) => c.nickname === nickname);
+        if (found?.databaseID === undefined) {
+          throw new Error(`no client named ${nickname} on the list`);
+        }
+        return found.databaseID;
+      },
+      { timeout: EVENT_TIMEOUT_MS, interval: 250 },
+    );
   }
 
   /** The first transport's client. */

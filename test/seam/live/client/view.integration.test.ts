@@ -64,6 +64,7 @@ import {
   nextEvent,
   openAdminQuery,
   sleep,
+  withTimeout,
 } from "../../helpers/live.js";
 import { shouldSkip } from "../../strict-skip.js";
 
@@ -528,8 +529,12 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         serverPassword: SERVER_PASSWORD,
         defaultChannel: DEFAULT_CHANNEL,
       });
+      let offFirstChange: (() => void) | undefined;
       const firstChange = new Promise<boolean>((resolve) => {
-        client.on("viewChanged", () => resolve(client.view.groupsLoaded));
+        offFirstChange = client.on("viewChanged", () => {
+          offFirstChange?.();
+          resolve(client.view.groupsLoaded);
+        });
       });
       const churn: Promise<unknown> = (async () => {
         // Groups appear and go while the client is joining.
@@ -544,9 +549,10 @@ describe.skipIf(shouldSkip(SKIP, "env-missing", "TEAMSPEAK_ADDR is not set"))(
         await churn;
         await eventually("groups loaded", () => client.view.groupsLoaded);
         // The groups come right after the welcome; the first announcement at the latest carries them.
-        expect(await Promise.race([firstChange, sleep(EVENT_MS).then(() => false)])).toBe(true);
+        expect(await withTimeout(firstChange, EVENT_MS).catch(() => false)).toBe(true);
         await matchesListing(client, "after a join during churn");
       } finally {
+        offFirstChange?.();
         await client.disconnect().catch(() => {});
       }
     }, 90_000);
