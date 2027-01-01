@@ -49,46 +49,89 @@ describe("ci-changes path classification", () => {
     });
   });
 
-  it("runs sharded integration without idle for client, stream, file, and core changes", () => {
-    for (const files of [
-      ["src/client/client.ts"],
-      ["src/stream/streams.ts"],
-      ["src/file/s3/index.ts"],
-      ["src/core/protocol/parser.ts"],
-      ["test/seam/live/client/voice-relay.integration.test.ts"],
-      ["scripts/s3-lab.sh"],
-      ["README.md", "src/client/voice.ts"],
-    ]) {
-      expect(classifyChanges(files, "pull_request"), JSON.stringify(files)).toMatchObject({
-        runIntegration: true,
-        runIdle: false,
-      });
-    }
-  });
-
-  it("runs both shards and idle for query, container image, dependency, and CI harness changes", () => {
-    const triggers = [
+  it("runs sharded integration without idle for runtime, query, dependency, and CI harness changes", () => {
+    const nonIdleIntegrationFiles = [
+      "src/client/client.ts",
+      "src/stream/streams.ts",
+      "src/file/s3/index.ts",
+      "src/core/protocol/parser.ts",
       "src/query/ssh.ts",
       "src/query/node-ssh-connect.ts",
-      "ci/images/Dockerfile.ts3",
-      "ci/images/Dockerfile.ts6",
-      "test/seam/live/query/idle.integration.test.ts",
+      "test/seam/live/client/voice-relay.integration.test.ts",
+      "test/seam/live/query/integration.test.ts",
+      "test/seam/live/query/instance.integration.test.ts",
       "test/seam/helpers/live.ts",
       "test/seam/strict-skip.ts",
+      "scripts/s3-lab.sh",
       "scripts/ts3-fixture.sh",
+      "scripts/ci-image.sh",
       "scripts/integration-shards.mts",
       "scripts/ci-changes.mts",
       "package.json",
       "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      ".pnpmfile.cjs",
       "vitest.config.ts",
       ".github/workflows/ci.yml",
     ];
+
+    for (const file of nonIdleIntegrationFiles) {
+      expect(isIdleTriggerPath(file), `${file} should not trigger idle`).toBe(false);
+      for (const event of ["pull_request", "push"]) {
+        expect(classifyChanges([file], event), `${event}: ${file}`).toMatchObject({
+          runIntegration: true,
+          runIdle: false,
+        });
+      }
+    }
+
+    expect(classifyChanges(["README.md", "src/client/voice.ts"], "pull_request")).toMatchObject({
+      runIntegration: true,
+      runIdle: false,
+    });
+  });
+
+  it("runs both shards and idle only for server image and idle-test changes on PRs and pushes", () => {
+    const triggers = [
+      "ci/images/Dockerfile.ts3",
+      "ci/images/Dockerfile.ts6",
+      "ci/images/Dockerfile.nginx",
+      "ci/images/Dockerfile.rustfs",
+      "test/seam/live/query/idle.integration.test.ts",
+      "./ci/images/Dockerfile.ts3",
+      "test\\seam\\live\\query\\idle.integration.test.ts",
+    ];
     for (const file of triggers) {
       expect(isIdleTriggerPath(file), `${file} should trigger idle`).toBe(true);
-      expect(classifyChanges([file], "pull_request")).toMatchObject({
-        runIntegration: true,
-        runIdle: true,
-      });
+      for (const event of ["pull_request", "push"]) {
+        expect(classifyChanges([file], event), `${event}: ${file}`).toMatchObject({
+          runIntegration: true,
+          runIdle: true,
+        });
+      }
+    }
+
+    expect(
+      classifyChanges(["README.md", "ci/images/Dockerfile.ts3"], "pull_request"),
+    ).toMatchObject({
+      runIntegration: true,
+      runIdle: true,
+    });
+    expect(
+      classifyChanges(
+        ["src/query/ssh.ts", "test/seam/live/query/idle.integration.test.ts"],
+        "push",
+      ),
+    ).toMatchObject({
+      runIntegration: true,
+      runIdle: true,
+    });
+
+    for (const lookalike of [
+      "ci/images-notes.md",
+      "test/seam/live/query/idle.integration.test.ts.bak",
+    ]) {
+      expect(isIdleTriggerPath(lookalike), `${lookalike} should not trigger idle`).toBe(false);
     }
   });
 
